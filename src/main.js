@@ -38,6 +38,21 @@ const state = {
 };
 
 const defaultPreviewText = 'Bir tetikleyici seç; repliğin bu pozisyonda nasıl durduğunu gör.';
+const CUSTOM_DIALOGUE_PREFIX = 'chessracter:custom-dialogues:';
+
+function readCustomDialogues(id) {
+  try {
+    const saved = localStorage.getItem(`${CUSTOM_DIALOGUE_PREFIX}${id}`);
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomDialogues() {
+  const custom = state.activePack.dialogues.filter((item) => item.id?.startsWith('custom-'));
+  try { localStorage.setItem(`${CUSTOM_DIALOGUE_PREFIX}${state.selectedId}`, JSON.stringify(custom)); } catch { /* private mode or quota */ }
+}
 
 function escapeHtml(value = '') {
   return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
@@ -191,7 +206,7 @@ function renderDialogueStudio() {
   return `<section class="inspector-card studio-card"><div class="card-heading"><div><span class="eyebrow">02 / DIALOGUE STUDIO</span><h2>Replik laboratuvarı</h2></div><button class="ghost-button" data-action="export-dialogues">Export JSON</button></div>
     <div class="studio-grid"><div class="preview-column"><div class="studio-label">ÖNİZLEME</div>${preview}<div class="trigger-grid">${['tactical_hit','opening_recognized','blunder_opponent','endgame_entered'].map((trigger) => `<button class="trigger-button" data-preview-trigger="${trigger}">${titleCase(trigger)}</button>`).join('')}</div></div>
     <form class="dialogue-form" id="dialogue-form"><div class="studio-label">YENİ REPLİK EKLE</div><label>Tetikleyici / olay<input name="trigger" list="trigger-options" placeholder="Örn. tactical_hit veya özel_olay" value="tactical_hit"/><datalist id="trigger-options"><option value="move_sequence">1-2-3 hamle sekansı</option><option value="special_move">Özel SAN hamlesi</option><option value="tactical_hit">Taktik hamle</option><option value="opening_recognized">Açılış tanındı</option><option value="check_given">Şah çekildi</option><option value="game_win">Oyun kazanıldı</option><option value="game_loss">Oyun kaybedildi</option></datalist></label><label>Özel açılış koşulu <input name="opening" placeholder="Örn. Sicilian Defense" /></label><label>Özel hamle / SAN koşulu <input name="lastMoveSan" placeholder="Örn. Qh5+, Nxd4 veya O-O" /></label><div class="form-inline"><label>Ruh hali<select name="mood"><option>focused</option><option>confident</option><option>cocky</option><option>sarcastic</option><option>panicked</option><option>tilted</option></select></label><label>3 hamle adımı<select name="sequenceStep"><option value="">Normal</option><option value="1">1. hamle</option><option value="2">2. hamle</option><option value="3">3. hamle</option></select></label></div><label>Replik<textarea name="text" rows="3" placeholder="{last_move} sonrası ne söyleyecek?"></textarea></label><div class="form-foot"><span>Sınırsız kayıt · cooldown ayarlanabilir</span><button class="primary-button" type="submit">Repliği ekle</button></div></form></div>
-    <div class="dialogue-count"><span>${state.activePack.dialogues.length} replik aktif</span><span>Cooldown + anti-spam açık</span><span>Placeholder desteği açık</span></div></section>`;
+    <div class="dialogue-count"><span>${state.activePack.dialogues.length} replik aktif</span><span>Cooldown + anti-spam açık</span><span>Yerel otomatik kayıt açık</span></div></section>`;
 }
 
 function renderChat() {
@@ -219,6 +234,7 @@ function hydrateCharacter(id) {
   render();
   loadCharacterPackage(id).then((pack) => {
     if (id !== state.selectedId) return;
+    pack.dialogues = [...pack.dialogues, ...readCustomDialogues(id)];
     state.activePack = pack;
     state.profile = pack.profile;
     state.repoStatus = pack.status;
@@ -327,6 +343,7 @@ app.addEventListener('submit', (event) => {
     ...(Object.keys(conditions).length ? { conditions } : {}),
     text
   });
+  saveCustomDialogues();
   state.dialogueManager = createDialogueManager(state.activePack.dialogues);
   state.previewDialogue = { mood: form.get('mood'), rendered: text.replace('{last_move}', state.lastMove?.san || 'Qh5'), text };
   render();
