@@ -165,7 +165,7 @@ function scheduleBotMove() {
       state.botThinking = false;
       render();
     }
-  }, 420);
+  }, 400);
 }
 
 function tryMove(square) {
@@ -239,8 +239,8 @@ function renderDialogueStudio() {
   const current = state.previewDialogue;
   const preview = current ? `<div class="preview-bubble ${moodClass(current.mood)}"><div class="bubble-meta"><span>${escapeHtml(current.mood || 'focused')}</span><span>preview</span></div><p>${escapeHtml(current.rendered || current.text)}</p></div>` : `<div class="empty-preview"><span class="quote-mark">“</span><p>${defaultPreviewText}</p></div>`;
   return `<section class="inspector-card studio-card"><div class="card-heading"><div><span class="eyebrow">02 / DIALOGUE STUDIO</span><h2>Replik laboratuvarı</h2></div><button class="ghost-button" data-action="export-dialogues">Export JSON</button></div>
-    <div class="studio-grid"><div class="preview-column"><div class="studio-label">ÖNİZLEME</div>${preview}<div class="trigger-grid">${['tactical_hit','opening_recognized','blunder_opponent','endgame_entered'].map((trigger) => `<button class="trigger-button" data-preview-trigger="${trigger}">${titleCase(trigger)}</button>`).join('')}</div></div>
-    <form class="dialogue-form" id="dialogue-form"><div class="studio-label">YENİ REPLİK EKLE</div><label>Tetikleyici / olay<input name="trigger" list="trigger-options" placeholder="Örn. tactical_hit veya özel_olay" value="tactical_hit"/><datalist id="trigger-options"><option value="planned_sequence">Planlı hamle dizisi</option><option value="move_sequence">1-2-3 hamle sekansı</option><option value="special_move">Özel SAN hamlesi</option><option value="tactical_hit">Taktik hamle</option><option value="opening_recognized">Açılış tanındı</option><option value="check_given">Şah çekildi</option><option value="game_win">Oyun kazanıldı</option><option value="game_loss">Oyun kaybedildi</option></datalist></label><label>Özel açılış koşulu <input name="opening" placeholder="Örn. Sicilian Defense" /></label><label>Planlı hamle dizisi <input name="plannedMoves" placeholder="Örn. d4 c3 Be3" /></label><label>Özel hamle / SAN koşulu <input name="lastMoveSan" placeholder="Örn. Qh5+, Nxd4 veya O-O" /></label><div class="form-inline"><label>Ruh hali<select name="mood"><option>focused</option><option>confident</option><option>cocky</option><option>sarcastic</option><option>panicked</option><option>tilted</option></select></label><label>3 hamle adımı<select name="sequenceStep"><option value="">Normal</option><option value="1">1. hamle</option><option value="2">2. hamle</option><option value="3">3. hamle</option></select></label></div><label>Replik<textarea name="text" rows="3" placeholder="{last_move} sonrası ne söyleyecek?"></textarea></label><div class="form-foot"><span>Sınırsız kayıt · cooldown ayarlanabilir</span><button class="primary-button" type="submit">Repliği ekle</button></div></form></div>
+    <div class="studio-grid"><div class="preview-column"><div class="studio-label">ÖNİZLEME</div>${preview}<div class="trigger-grid">${['tactical_hit','opening_recognized','blunder_opponent','endgame_entered'].map((trigger) => `<button class="trigger-button" data-preview-trigger="${trigger}">${titleCase(trigger)}</button>`).join('')}</div><div class="studio-help"><b>Nasıl kullanılır?</b><span>Önce hızlı bir şablon seç, sonra metni değiştir. Her kayıt telefonda otomatik saklanır.</span></div></div>
+    <form class="dialogue-form" id="dialogue-form"><div class="studio-label">YENİ REPLİK EKLE</div><div class="dialogue-templates"><span>Hızlı başlat</span><button type="button" class="trigger-button" data-dialogue-template="move">Hamleye cevap</button><button type="button" class="trigger-button" data-dialogue-template="plan">Planlı dizi</button><button type="button" class="trigger-button" data-dialogue-template="san">Özel SAN</button></div><label>Ne zaman konuşsun?<small>Olay adı veya listeden hazır tetikleyici</small><input name="trigger" list="trigger-options" placeholder="Örn. tactical_hit" value="tactical_hit"/><datalist id="trigger-options"><option value="planned_sequence">Planlı hamle dizisi</option><option value="move_sequence">1-2-3 hamle sekansı</option><option value="special_move">Özel SAN hamlesi</option><option value="tactical_hit">Taktik hamle</option><option value="opening_recognized">Açılış tanındı</option><option value="check_given">Şah çekildi</option><option value="game_win">Oyun kazanıldı</option><option value="game_loss">Oyun kaybedildi</option></datalist></label><label>Açılış (isteğe bağlı)<small>Sadece bu açılışta konuşması için</small><input name="opening" placeholder="Örn. Sicilian Defense" /></label><label>Planlı hamleler (isteğe bağlı)<small>Rakibin araya giren hamleleri planı bozmaz</small><input name="plannedMoves" placeholder="Örn. d4 c3 Be3" /></label><label>Özel hamle / SAN (isteğe bağlı)<small>Şah ve rok dahil: Qh5+, Nxd4, O-O</small><input name="lastMoveSan" placeholder="Örn. Qh5+" /></label><div class="form-inline"><label>Ruh hali<select name="mood"><option>focused</option><option>confident</option><option>cocky</option><option>sarcastic</option><option>panicked</option><option>tilted</option></select></label><label>Sıra<select name="sequenceStep"><option value="">Normal</option><option value="1">1. hamle</option><option value="2">2. hamle</option><option value="3">3. hamle</option></select></label></div><label>Botun söyleyeceği cümle<textarea name="text" rows="4" placeholder="Örn. {last_move}... bunu beklemiyordum."></textarea></label><div class="form-foot"><span>Sınırsız kayıt · yerel otomatik kayıt</span><button class="primary-button" type="submit">Repliği kaydet</button></div></form></div>
     <div class="dialogue-count"><span>${state.activePack.dialogues.length} replik aktif</span><span>Cooldown + anti-spam açık</span><span>Yerel otomatik kayıt açık</span></div></section>`;
 }
 
@@ -309,6 +309,18 @@ function handlePgnUpload(file) {
 }
 
 app.addEventListener('click', (event) => {
+  const template = event.target.closest('[data-dialogue-template]')?.dataset.dialogueTemplate;
+  if (template) {
+    const form = document.querySelector('#dialogue-form');
+    if (!form) return;
+    const values = {
+      move: { trigger: 'move_sequence', plannedMoves: '', lastMoveSan: '', text: '{last_move}... güzel fikir, ama cevabım hazır.' },
+      plan: { trigger: 'planned_sequence', plannedMoves: 'd4 c3 Be3', lastMoveSan: '', text: 'Planının ikinci adımını da gördüm: {last_move}.' },
+      san: { trigger: 'special_move', plannedMoves: '', lastMoveSan: 'Qh5+', text: '{last_move} — şimdi hesap zamanı.' }
+    }[template];
+    if (values) Object.entries(values).forEach(([name, value]) => { const field = form.elements.namedItem(name); if (field) field.value = value; });
+    return;
+  }
   const square = event.target.closest('[data-square]')?.dataset.square;
   if (square) return tryMove(square);
   const character = event.target.closest('[data-character]')?.dataset.character;

@@ -34,15 +34,56 @@ jobs:
           name: chessracter-web-${{ github.sha }}
           path: dist
 
-  release:
+  android:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Install dependencies
+        run: npm ci
+      - name: Build web assets
+        run: npm run build
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chessracter-android-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, android]
     runs-on: ubuntu-latest
     steps:
       - name: Download web build
         uses: actions/download-artifact@v4
         with:
           name: chessracter-web-${{ github.sha }}
+          path: release
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: chessracter-android-${{ github.sha }}
           path: release
       - name: Package release
         run: tar -czf Chessracter-${GITHUB_REF_NAME}.tar.gz -C release .
