@@ -63,5 +63,7 @@ Kısa, gözlemci ve hafif kışkırtıcı: “Bu hamle tesadüf değil.” / “
 - `src/lib/engine.js`: Stockfish WASM için ileride worker bağlanabilecek aday hamle adaptörü; bugün aynı contract üzerinde yerel deterministic fallback.
 - `src/lib/repository.js`: raw GitHub yükleme + localStorage cache + default fallback.
 - `src/lib/dialogue.js`: trigger/conditions/mood/cooldown/placeholder motoru.
+- Diyalog koşulları `opening`, `lastMoveSan` ve `sequenceStep` destekler. `move_sequence` trigger’ı 1., 2. ve 3. hamlede üç ayrı özel repliği ardışık çalıştırır; kayıt sayısında uygulama içi limit yoktur.
 - `src/data/characters.js`: iki demo karakterin profile ve dialogues paketleri.
+- Responsive CSS’te tahta `repeat(8, minmax(0, 1fr))` satır/sütunları, `aspect-ratio: 1 / 1` kareleri ve taşlar için `max-width/max-height` sınırıyla sabitlenir.
 - Sunucu ve veritabanı yok; yüklenen dosya yalnızca tarayıcı belleğinde işlenir.

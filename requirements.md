@@ -12,7 +12,9 @@ Chessracter, kullanıcıya 50 civarı PGN maçından çıkarılmış bir “satr
 - Yerel motor adaptörü: Stockfish WASM bağlanabilecek arayüz; demo fallback olarak tarayıcı içi aday hamle sıralaması.
 - GitHub/raw karakter deposu adaptörü; localStorage cache ve yerel varsayılan fallback.
 - Tetikleyici, ruh hali, cooldown, anti-spam ve placeholder doldurma destekli diyalog seçimi.
-- Diyalog test editörü; yeni replik ekleme ve `dialogues.json` ile `profile.json` indirme.
+- Diyalog editörü; yeni replik ekleme ve `dialogues.json` ile `profile.json` indirme.
+- Diyalog editörü sınırsız sayıda kayıt almalı; kullanıcı özel trigger, açılış adı, SAN hamlesi ve 1/2/3 hamle sekans adımı tanımlayabilmeli.
+- Mobil düzen dokunmatik ekranlarda kullanılabilir olmalı; satranç tahtası 8x8 karelerini hiçbir durumda daraltmamalı.
 - Hata durumlarında kullanıcıya net ve düşük gürültülü durum mesajı.
 
 ## Kabul kriterleri
@@ -23,6 +25,8 @@ Chessracter, kullanıcıya 50 civarı PGN maçından çıkarılmış bir “satr
 4. Aynı replik art arda veya cooldown süresi dolmadan tekrarlanmamalı.
 5. Diyalog editöründeki yeni replik, önizlemede seçilebilmeli ve JSON dosyaları indirilebilmeli.
 6. Tarayıcı konsoluna hata saçmadan Vite build tamamlanmalı.
+7. `move_sequence` için 1., 2. ve 3. adım replikleri art arda üç hamlede seçilebilmeli.
+8. `special_move` ve `lastMoveSan` koşullarıyla belirli SAN hamlelerine özel yanıt verilebilmeli.
 
 ## Sonraki aşamaya bırakılanlar
 

@@ -32,3 +32,17 @@ test('dialogue manager respects cooldown and fills placeholders', () => {
   const second = manager.choose('tactical_hit', { ...context, move_number: 7 });
   assert.equal(second.rendered, 'Nxd4 at 7');
 });
+
+test('dialogue manager supports special SAN and three-move sequences', () => {
+  const manager = createDialogueManager([
+    { id: 'special', trigger: 'special_move', mood: 'cocky', cooldownMoves: 0, conditions: { lastMoveSan: 'Qh5+' }, text: 'Qh5+ için özel yanıt' },
+    { id: 'seq1', trigger: 'move_sequence', mood: 'focused', cooldownMoves: 0, conditions: { sequenceStep: 1 }, text: 'Birinci' },
+    { id: 'seq2', trigger: 'move_sequence', mood: 'focused', cooldownMoves: 0, conditions: { sequenceStep: 2 }, text: 'İkinci' },
+    { id: 'seq3', trigger: 'move_sequence', mood: 'focused', cooldownMoves: 0, conditions: { sequenceStep: 3 }, text: 'Üçüncü' }
+  ]);
+  const base = { player: 'Selim', opponent: 'Bot', opening: 'Sicilian Defense', evalDiff: 0, last_move: 'Qh5+' };
+  assert.equal(manager.choose('special_move', { ...base, move_number: 1 }).rendered, 'Qh5+ için özel yanıt');
+  assert.equal(manager.choose('move_sequence', { ...base, move_number: 1, sequenceStep: 1 }).rendered, 'Birinci');
+  assert.equal(manager.choose('move_sequence', { ...base, move_number: 2, sequenceStep: 2 }).rendered, 'İkinci');
+  assert.equal(manager.choose('move_sequence', { ...base, move_number: 3, sequenceStep: 3 }).rendered, 'Üçüncü');
+});

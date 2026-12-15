@@ -9,6 +9,8 @@ function matchesConditions(item, context) {
   if (conditions.minEvalDiff != null && context.evalDiff < conditions.minEvalDiff) return false;
   if (conditions.maxEvalDiff != null && context.evalDiff > conditions.maxEvalDiff) return false;
   if (conditions.minMoveNumber != null && currentMove < conditions.minMoveNumber) return false;
+  if (conditions.sequenceStep != null && Number(context.sequenceStep) !== Number(conditions.sequenceStep)) return false;
+  if (conditions.lastMoveSan && context.last_move !== conditions.lastMoveSan) return false;
   return true;
 }
 
@@ -34,7 +36,7 @@ export function createDialogueManager(dialogues = []) {
       used.set(item.id, currentMove);
       recent.push(item.id);
       if (recent.length > 12) recent.shift();
-      lastSpokenMove = context.moveNumber;
+      lastSpokenMove = currentMove;
       return {
         ...item,
         rendered: fillPlaceholders(item.text, context),

@@ -105,11 +105,16 @@ function afterMove(move) {
   state.moves = state.chess.history({ verbose: true });
   state.analysis = analyzePosition(state.chess);
   state.opening = currentOpening();
+  const specialLine = pushDialogue('special_move', {}, true);
+  const sequenceStep = Math.min(state.moves.length, 3);
+  const sequenceLine = pushDialogue('move_sequence', { sequenceStep }, true);
   const firstOpeningHit = state.moves.length === 2 && state.opening !== 'Unclassified opening' && state.opening !== 'Opening not locked';
-  if (firstOpeningHit) pushDialogue('opening_recognized', {}, true);
-  if (move.san.includes('+') || move.san.includes('#')) pushDialogue('check_given', {}, true);
-  else if (move.captured || move.san.includes('x')) pushDialogue('tactical_hit', {}, true);
-  else if (state.moves.length === 4) pushDialogue('playing_own_prep');
+  if (!specialLine && !sequenceLine) {
+    if (firstOpeningHit) pushDialogue('opening_recognized', {}, true);
+    if (move.san.includes('+') || move.san.includes('#')) pushDialogue('check_given', {}, true);
+    else if (move.captured || move.san.includes('x')) pushDialogue('tactical_hit', {}, true);
+    else if (state.moves.length === 4) pushDialogue('playing_own_prep');
+  }
   if (state.chess.isGameOver()) pushDialogue(state.chess.isDraw() ? 'game_draw' : state.chess.turn() === 'w' ? 'game_loss' : 'game_win', {}, true);
   render();
 }
@@ -185,7 +190,7 @@ function renderDialogueStudio() {
   const preview = current ? `<div class="preview-bubble ${moodClass(current.mood)}"><div class="bubble-meta"><span>${escapeHtml(current.mood || 'focused')}</span><span>preview</span></div><p>${escapeHtml(current.rendered || current.text)}</p></div>` : `<div class="empty-preview"><span class="quote-mark">“</span><p>${defaultPreviewText}</p></div>`;
   return `<section class="inspector-card studio-card"><div class="card-heading"><div><span class="eyebrow">02 / DIALOGUE STUDIO</span><h2>Replik laboratuvarı</h2></div><button class="ghost-button" data-action="export-dialogues">Export JSON</button></div>
     <div class="studio-grid"><div class="preview-column"><div class="studio-label">ÖNİZLEME</div>${preview}<div class="trigger-grid">${['tactical_hit','opening_recognized','blunder_opponent','endgame_entered'].map((trigger) => `<button class="trigger-button" data-preview-trigger="${trigger}">${titleCase(trigger)}</button>`).join('')}</div></div>
-    <form class="dialogue-form" id="dialogue-form"><div class="studio-label">YENİ REPLİK EKLE</div><label>Tetikleyici<select name="trigger"><option>tactical_hit</option><option>game_start</option><option>opening_recognized</option><option>blunder_self</option><option>blunder_opponent</option><option>endgame_entered</option><option>game_win</option><option>game_loss</option></select></label><label>Ruh hali<select name="mood"><option>focused</option><option>confident</option><option>cocky</option><option>sarcastic</option><option>panicked</option><option>tilted</option></select></label><label>Replik<textarea name="text" rows="3" placeholder="{last_move} sonrası ne söyleyecek?"></textarea></label><div class="form-foot"><span>cooldown: 3 hamle</span><button class="primary-button" type="submit">Repliği ekle</button></div></form></div>
+    <form class="dialogue-form" id="dialogue-form"><div class="studio-label">YENİ REPLİK EKLE</div><label>Tetikleyici / olay<input name="trigger" list="trigger-options" placeholder="Örn. tactical_hit veya özel_olay" value="tactical_hit"/><datalist id="trigger-options"><option value="move_sequence">1-2-3 hamle sekansı</option><option value="special_move">Özel SAN hamlesi</option><option value="tactical_hit">Taktik hamle</option><option value="opening_recognized">Açılış tanındı</option><option value="check_given">Şah çekildi</option><option value="game_win">Oyun kazanıldı</option><option value="game_loss">Oyun kaybedildi</option></datalist></label><label>Özel açılış koşulu <input name="opening" placeholder="Örn. Sicilian Defense" /></label><label>Özel hamle / SAN koşulu <input name="lastMoveSan" placeholder="Örn. Qh5+, Nxd4 veya O-O" /></label><div class="form-inline"><label>Ruh hali<select name="mood"><option>focused</option><option>confident</option><option>cocky</option><option>sarcastic</option><option>panicked</option><option>tilted</option></select></label><label>3 hamle adımı<select name="sequenceStep"><option value="">Normal</option><option value="1">1. hamle</option><option value="2">2. hamle</option><option value="3">3. hamle</option></select></label></div><label>Replik<textarea name="text" rows="3" placeholder="{last_move} sonrası ne söyleyecek?"></textarea></label><div class="form-foot"><span>Sınırsız kayıt · cooldown ayarlanabilir</span><button class="primary-button" type="submit">Repliği ekle</button></div></form></div>
     <div class="dialogue-count"><span>${state.activePack.dialogues.length} replik aktif</span><span>Cooldown + anti-spam açık</span><span>Placeholder desteği açık</span></div></section>`;
 }
 
@@ -305,7 +310,23 @@ app.addEventListener('submit', (event) => {
   const form = new FormData(event.target);
   const text = String(form.get('text') || '').trim();
   if (!text) return;
-  state.activePack.dialogues.push({ id: `custom-${Date.now()}`, trigger: form.get('trigger'), mood: form.get('mood'), priority: 6, cooldownMoves: 3, text });
+  const trigger = String(form.get('trigger') || 'custom_event').trim() || 'custom_event';
+  const opening = String(form.get('opening') || '').trim();
+  const lastMoveSan = String(form.get('lastMoveSan') || '').trim();
+  const sequenceStep = String(form.get('sequenceStep') || '').trim();
+  const conditions = {};
+  if (opening) conditions.opening = [opening];
+  if (sequenceStep) conditions.sequenceStep = Number(sequenceStep);
+  if (lastMoveSan) conditions.lastMoveSan = lastMoveSan;
+  state.activePack.dialogues.push({
+    id: `custom-${Date.now()}`,
+    trigger,
+    mood: form.get('mood'),
+    priority: 8,
+    cooldownMoves: sequenceStep ? 0 : 3,
+    ...(Object.keys(conditions).length ? { conditions } : {}),
+    text
+  });
   state.dialogueManager = createDialogueManager(state.activePack.dialogues);
   state.previewDialogue = { mood: form.get('mood'), rendered: text.replace('{last_move}', state.lastMove?.san || 'Qh5'), text };
   render();
