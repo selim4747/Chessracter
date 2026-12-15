@@ -51,6 +51,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
       - name: Install Android platform
         run: |
           yes | sdkmanager --licenses >/dev/null || true
