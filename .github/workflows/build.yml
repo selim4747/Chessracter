@@ -90,9 +90,13 @@ jobs:
           name: chessracter-android-${{ github.sha }}
           path: release
       - name: Package release
-        run: tar -czf Chessracter-${GITHUB_REF_NAME}.tar.gz -C release .
+        run: |
+          mv release/app-debug.apk Chessracter-${GITHUB_REF_NAME}.apk
+          tar -czf Chessracter-${GITHUB_REF_NAME}.tar.gz -C release .
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: Chessracter-${{ github.ref_name }}.tar.gz
+          files: |
+            Chessracter-${{ github.ref_name }}.tar.gz
+            Chessracter-${{ github.ref_name }}.apk
