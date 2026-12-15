@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { getDefaultCharacter, listDefaultCharacters } from './data/characters.js';
 import { analyzePgn } from './lib/analyzer.js';
-import { analyzePosition, analyzeWithStockfish, stockfishConnectionNote } from './lib/engine.js';
+import { analyzePosition, analyzeWithStockfish, getCandidateMoves, stockfishConnectionNote } from './lib/engine.js';
 import { createDialogueManager, moodClass } from './lib/dialogue.js';
 import { downloadJson } from './lib/exporter.js';
 import { loadCharacterPackage } from './lib/repository.js';
@@ -31,6 +31,7 @@ const state = {
   uploadNote: '100 maça kadar PGN yükle',
   analysis: null,
   analysisBusy: false,
+  botThinking: false,
   opening: 'Unclassified opening',
   pgnSummary: null,
   previewDialogue: null,
@@ -110,6 +111,7 @@ function resetGame({ speak = true } = {}) {
   state.lastMove = null;
   state.moves = [];
   state.analysis = analyzePosition(state.chess);
+  state.botThinking = false;
   state.opening = 'Opening not locked';
   state.dialogueManager.reset();
   state.chat = [];
@@ -136,9 +138,38 @@ function afterMove(move) {
   }
   if (state.chess.isGameOver()) pushDialogue(state.chess.isDraw() ? 'game_draw' : state.chess.turn() === 'w' ? 'game_loss' : 'game_win', {}, true);
   render();
+  if (!state.chess.isGameOver() && state.chess.turn() === 'b') scheduleBotMove();
+}
+
+function scheduleBotMove() {
+  if (state.botThinking) return;
+  state.botThinking = true;
+  render();
+  window.setTimeout(() => {
+    if (state.chess.isGameOver() || state.chess.turn() !== 'b') {
+      state.botThinking = false;
+      render();
+      return;
+    }
+    const candidate = getCandidateMoves(state.chess, 5)[0];
+    if (!candidate) {
+      state.botThinking = false;
+      render();
+      return;
+    }
+    try {
+      const move = state.chess.move({ from: candidate.from, to: candidate.to, promotion: candidate.promotion || 'q' });
+      state.botThinking = false;
+      afterMove(move);
+    } catch {
+      state.botThinking = false;
+      render();
+    }
+  }, 420);
 }
 
 function tryMove(square) {
+  if (state.botThinking || state.chess.turn() !== 'w') return;
   const piece = state.chess.get(square);
   if (!state.selectedSquare) {
     if (piece?.color === state.chess.turn()) state.selectedSquare = square;
@@ -226,7 +257,7 @@ function renderMoveList() {
 
 function renderMain() {
   const profile = state.profile;
-  return `<div class="workspace"><aside class="sidebar"><div class="sidebar-header"><div><span class="eyebrow">CHARACTER LAB</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><button class="icon-button" title="Yerel çalışma alanı">⌘</button></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>Yerel mod açık</b><span>Ücretli API yok · cache hazır</span></div></div><div class="sidebar-section"><div class="section-label"><span>Karakter dosyaları</span><span class="mono tiny">02</span></div><div class="character-list">${renderCharacterList()}</div></div><div class="sidebar-section upload-section"><div class="section-label"><span>Yeni DNA</span><span class="mono tiny">PGN</span></div><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>100 maça kadar PGN yükle</b><small>${escapeHtml(state.uploadNote)}</small></label><button class="sample-button" data-action="load-sample">Örnek maçı yükle <span>↗</span></button></div><div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>GitHub mirror</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / MVP 0.1</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="breadcrumb"><span>WORKSPACE</span><b>/</b><strong>LIVE MATCH</strong></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(stockfishConnectionNote().split(';')[0])}</span><button class="ghost-button" data-action="reset">Yeni oyun</button><button class="primary-button" data-action="export-profile">Profile.json <span>↓</span></button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">LIVE MATCH / ${state.opening === 'Opening not locked' ? 'OPENING SCAN' : escapeHtml(state.opening.toUpperCase())}</div><h2>${escapeHtml(profile.name)} <span>vs</span> you</h2><p>${escapeHtml(profile.tagline || '')}</p></div><div class="match-score"><span class="mono tiny">POSITION EVAL</span><strong>${state.analysis ? `${state.analysis.evalCp >= 0 ? '+' : ''}${(state.analysis.evalCp / 100).toFixed(2)}` : '+0.00'}</strong><span class="eval-label">local heuristic</span></div></div><div class="board-frame"><div class="board-glow"></div><div class="board-shell"><div class="board-top-labels"><span></span>${['a','b','c','d','e','f','g','h'].map((file) => `<span>${file}</span>`).join('')}</div><div class="board-body"><div class="board-ranks">${[8,7,6,5,4,3,2,1].map((rank) => `<span>${rank}</span>`).join('')}</div><div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.chess.turn() === 'w' ? 'Beyaz' : 'Siyah'} oynar</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div></div><div class="board-actions"><button class="action-button" data-action="analyze"><span>◌</span> Pozisyonu analiz et</button><button class="action-button" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> Olay simüle et</button><button class="action-button subtle" data-action="reset"><span>↺</span> Sıfırla</button></div>${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">ENGINE SNAPSHOT</span><h2>Aday hamleler</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${candidate.score.toFixed(2)}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : '<div class="move-empty">Pozisyonu analiz et düğmesine bas.</div>'}</section></aside></div><div class="lower-area"><div class="tab-bar"><button class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">DNA profili <span>01</span></button><button class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">Diyalog stüdyosu <span>02</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || 'Demo verisi · 2 karakter · 12+ replik')}</span></div>${state.tab === 'dna' ? renderDNA() : renderDialogueStudio()}</div></main></div>`;
+  return `<div class="workspace"><aside class="sidebar"><div class="sidebar-header"><div><span class="eyebrow">CHARACTER LAB</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><button class="icon-button" title="Yerel çalışma alanı">⌘</button></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>Yerel mod açık</b><span>Ücretli API yok · cache hazır</span></div></div><div class="sidebar-section"><div class="section-label"><span>Karakter dosyaları</span><span class="mono tiny">02</span></div><div class="character-list">${renderCharacterList()}</div></div><div class="sidebar-section upload-section"><div class="section-label"><span>Yeni DNA</span><span class="mono tiny">PGN</span></div><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>100 maça kadar PGN yükle</b><small>${escapeHtml(state.uploadNote)}</small></label><button class="sample-button" data-action="load-sample">Örnek maçı yükle <span>↗</span></button></div><div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>GitHub mirror</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / MVP 0.1</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="breadcrumb"><span>WORKSPACE</span><b>/</b><strong>LIVE MATCH</strong></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(stockfishConnectionNote().split(';')[0])}</span><button class="ghost-button" data-action="reset">Yeni oyun</button><button class="primary-button" data-action="export-profile">Profile.json <span>↓</span></button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">LIVE MATCH / ${state.opening === 'Opening not locked' ? 'OPENING SCAN' : escapeHtml(state.opening.toUpperCase())}</div><h2>${escapeHtml(profile.name)} <span>vs</span> you</h2><p>${escapeHtml(profile.tagline || '')}</p></div><div class="match-score"><span class="mono tiny">POSITION EVAL</span><strong>${state.analysis ? `${state.analysis.evalCp >= 0 ? '+' : ''}${(state.analysis.evalCp / 100).toFixed(2)}` : '+0.00'}</strong><span class="eval-label">local heuristic</span></div></div><div class="board-frame"><div class="board-glow"></div><div class="board-shell"><div class="board-top-labels"><span></span>${['a','b','c','d','e','f','g','h'].map((file) => `<span>${file}</span>`).join('')}</div><div class="board-body"><div class="board-ranks">${[8,7,6,5,4,3,2,1].map((rank) => `<span>${rank}</span>`).join('')}</div><div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? `${escapeHtml(state.profile.name)} oynuyor` : state.chess.turn() === 'w' ? 'Sen oynuyorsun' : 'Bot sırasını tamamlıyor'}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div></div><div class="board-actions"><button class="action-button" data-action="analyze"><span>◌</span> Pozisyonu analiz et</button><button class="action-button" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> Olay simüle et</button><button class="action-button subtle" data-action="reset"><span>↺</span> Sıfırla</button></div>${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">ENGINE SNAPSHOT</span><h2>Aday hamleler</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${candidate.score.toFixed(2)}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : '<div class="move-empty">Pozisyonu analiz et düğmesine bas.</div>'}</section></aside></div><div class="lower-area"><div class="tab-bar"><button class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">DNA profili <span>01</span></button><button class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">Diyalog stüdyosu <span>02</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || 'Demo verisi · 2 karakter · 12+ replik')}</span></div>${state.tab === 'dna' ? renderDNA() : renderDialogueStudio()}</div></main></div>`;
 }
 
 function render() {

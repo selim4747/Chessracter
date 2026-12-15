@@ -74,3 +74,23 @@ button { color:inherit; }
   .coord { font-size:7px; }
   .form-inline { grid-template-columns:1fr; }
 }
+
+/* Simple UI pass */
+:root { --shadow:0 8px 24px rgba(0,0,0,.16); }
+body { background:#0e1318; }
+.sidebar, .chat-panel, .analysis-card, .inspector-card, .move-card { box-shadow:none; }
+.board-glow { display:none; }
+.sidebar { background:#10161c; }
+.board-shell { background:#151c22; box-shadow:none; }
+.character-card, .action-button, .ghost-button, .primary-button { border-radius:5px; }
+.card-heading, .chat-heading { padding-top:15px; padding-bottom:11px; }
+.eyebrow { letter-spacing:.06em; }
+.chat-feed { gap:9px; }
+.chat-entry p { line-height:1.42; }
+@media (max-width:820px) {
+  .topbar { border-bottom:1px solid var(--line); }
+  .engine-status { display:none; }
+  .match-heading p { max-width:230px; }
+  .right-column { gap:10px; }
+  .chat-panel { min-height:300px; }
+}
