@@ -11,6 +11,12 @@ function matchesConditions(item, context) {
   if (conditions.minMoveNumber != null && currentMove < conditions.minMoveNumber) return false;
   if (conditions.sequenceStep != null && Number(context.sequenceStep) !== Number(conditions.sequenceStep)) return false;
   if (conditions.lastMoveSan && context.last_move !== conditions.lastMoveSan) return false;
+  if (conditions.plannedMoves?.length) {
+    const played = context.moveHistorySan || [];
+    const step = Number(conditions.sequenceStep || played.length);
+    const expected = conditions.plannedMoves.slice(0, step);
+    if (played.length < step || expected.some((san, index) => played[index] !== san)) return false;
+  }
   return true;
 }
 

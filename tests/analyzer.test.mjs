@@ -46,3 +46,24 @@ test('dialogue manager supports special SAN and three-move sequences', () => {
   assert.equal(manager.choose('move_sequence', { ...base, move_number: 2, sequenceStep: 2 }).rendered, 'İkinci');
   assert.equal(manager.choose('move_sequence', { ...base, move_number: 3, sequenceStep: 3 }).rendered, 'Üçüncü');
 });
+
+test('PGN collection is capped at 100 games and reports truncation', () => {
+  const oneGame = SAMPLE_PGN.replace('[Round "1"]', '[Round "x"]');
+  const hundredAndOne = Array.from({ length: 101 }, (_, index) => oneGame.replace('[Round "x"]', `[Round "${index + 1}"]`)).join('\n');
+  const collection = parsePgnCollection(hundredAndOne);
+  assert.equal(collection.games.length, 100);
+  assert.equal(collection.truncated, true);
+  assert.equal(collection.totalDetected, 101);
+});
+
+test('planned dialogue follows SAN history in order', () => {
+  const manager = createDialogueManager([
+    { id: 'p1', trigger: 'planned_sequence', cooldownMoves: 0, conditions: { plannedMoves: ['d4', 'c3', 'Be3'], sequenceStep: 1 }, text: 'plan one' },
+    { id: 'p2', trigger: 'planned_sequence', cooldownMoves: 0, conditions: { plannedMoves: ['d4', 'c3', 'Be3'], sequenceStep: 2 }, text: 'plan two' },
+    { id: 'p3', trigger: 'planned_sequence', cooldownMoves: 0, conditions: { plannedMoves: ['d4', 'c3', 'Be3'], sequenceStep: 3 }, text: 'plan three' }
+  ]);
+  const base = { opening: 'Unclassified opening', evalDiff: 0 };
+  assert.equal(manager.choose('planned_sequence', { ...base, move_number: 1, sequenceStep: 1, moveHistorySan: ['d4'] }).rendered, 'plan one');
+  assert.equal(manager.choose('planned_sequence', { ...base, move_number: 2, sequenceStep: 2, moveHistorySan: ['d4', 'c3'] }).rendered, 'plan two');
+  assert.equal(manager.choose('planned_sequence', { ...base, move_number: 3, sequenceStep: 3, moveHistorySan: ['d4', 'c3', 'Be3'] }).rendered, 'plan three');
+});

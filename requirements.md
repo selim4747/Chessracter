@@ -7,7 +7,7 @@ Chessracter, kullanıcıya 50 civarı PGN maçından çıkarılmış bir “satr
 ## MVP kapsamı
 
 - İki örnek karakter: agresif ve atak Vera Vortex; temkinli ve alaycı Milo Quietus.
-- PGN dosyası yükleme; oyun sayısı, hamle sayısı, açılış izi ve stil katsayılarının tarayıcıda çıkarılması.
+- PGN dosyası yükleme; oyun sayısı, hamle sayısı, açılış izi ve stil katsayılarının tarayıcıda çıkarılması. Tek yüklemede 100 oyuna kadar işlenmeli; geçersiz oyunlar raporlanırken geçerli oyunlar analizden düşmemeli.
 - Chess.js tabanlı oynanabilir tahta, hamle listesi, sıfırlama ve örnek konum akışı.
 - Yerel motor adaptörü: Stockfish WASM bağlanabilecek arayüz; demo fallback olarak tarayıcı içi aday hamle sıralaması.
 - GitHub/raw karakter deposu adaptörü; localStorage cache ve yerel varsayılan fallback.

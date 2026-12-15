@@ -67,3 +67,6 @@ Kısa, gözlemci ve hafif kışkırtıcı: “Bu hamle tesadüf değil.” / “
 - `src/data/characters.js`: iki demo karakterin profile ve dialogues paketleri.
 - Responsive CSS’te tahta `repeat(8, minmax(0, 1fr))` satır/sütunları, `aspect-ratio: 1 / 1` kareleri ve taşlar için `max-width/max-height` sınırıyla sabitlenir.
 - Sunucu ve veritabanı yok; yüklenen dosya yalnızca tarayıcı belleğinde işlenir.
+- `public/manifest.webmanifest` + `public/sw.js` ile Android Chrome’da ana ekrana kurulabilir PWA; portrait-first responsive çalışma alanı.
+- `.github/workflows/build.yml` her PR/main push’unda test ve build çalıştırır; `v*.*.*` tag’lerinde web artifact’ı ve GitHub Release tarball’ı üretir.
+- PGN parser tek yüklemede 100 oyunu işler; `Event` başlıklarına göre maçları ayırır ve kalan oyunları `truncated` bilgisiyle raporlar.

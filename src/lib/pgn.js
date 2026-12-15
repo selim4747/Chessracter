@@ -17,10 +17,12 @@ function splitGames(pgnText) {
   return chunks.length ? chunks : [normalized];
 }
 
-export function parsePgnCollection(pgnText) {
+export function parsePgnCollection(pgnText, maxGames = 100) {
   const games = [];
   const errors = [];
-  for (const [index, raw] of splitGames(pgnText).entries()) {
+  const chunks = splitGames(pgnText);
+  const truncated = chunks.length > maxGames;
+  for (const [index, raw] of chunks.slice(0, maxGames).entries()) {
     try {
       const chess = new Chess();
       const loaded = chess.loadPgn(raw, { strict: false });
@@ -39,10 +41,10 @@ export function parsePgnCollection(pgnText) {
       errors.push({ index: index + 1, message: error.message || 'Bilinmeyen PGN hatası' });
     }
   }
-  return { games, errors };
+  return { games, errors, truncated, totalDetected: chunks.length, maxGames };
 }
 
 export function formatPgnSummary(collection) {
   const plies = collection.games.reduce((sum, game) => sum + game.plyCount, 0);
-  return `${collection.games.length} oyun · ${plies} yarım hamle`;
+  return `${collection.games.length} oyun · ${plies} yarım hamle${collection.truncated ? ` · ilk ${collection.maxGames} işlendi` : ''}`;
 }
