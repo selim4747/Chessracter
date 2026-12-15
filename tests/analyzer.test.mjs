@@ -66,4 +66,8 @@ test('planned dialogue follows SAN history in order', () => {
   assert.equal(manager.choose('planned_sequence', { ...base, move_number: 1, sequenceStep: 1, moveHistorySan: ['d4'] }).rendered, 'plan one');
   assert.equal(manager.choose('planned_sequence', { ...base, move_number: 2, sequenceStep: 2, moveHistorySan: ['d4', 'c3'] }).rendered, 'plan two');
   assert.equal(manager.choose('planned_sequence', { ...base, move_number: 3, sequenceStep: 3, moveHistorySan: ['d4', 'c3', 'Be3'] }).rendered, 'plan three');
+  const interleaved = createDialogueManager([
+    { id: 'interleaved', trigger: 'planned_sequence', cooldownMoves: 0, conditions: { plannedMoves: ['d4', 'c3', 'Be3'], sequenceStep: 2 }, text: 'same side plan' }
+  ]);
+  assert.equal(interleaved.choose('planned_sequence', { ...base, move_number: 2, sequenceStep: 2, moveHistorySan: ['d4', 'c3'] }).rendered, 'same side plan');
 });

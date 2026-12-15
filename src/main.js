@@ -125,7 +125,8 @@ function afterMove(move) {
   const specialLine = pushDialogue('special_move', {}, true);
   const sequenceStep = Math.min(state.moves.length, 3);
   const sequenceLine = pushDialogue('move_sequence', { sequenceStep }, true);
-  const plannedLine = pushDialogue('planned_sequence', { sequenceStep }, true);
+  const sameSideHistory = state.moves.filter((playedMove) => playedMove.color === move.color).map((playedMove) => playedMove.san);
+  const plannedLine = pushDialogue('planned_sequence', { sequenceStep: sameSideHistory.length, moveHistorySan: sameSideHistory }, true);
   const firstOpeningHit = state.moves.length === 2 && state.opening !== 'Unclassified opening' && state.opening !== 'Opening not locked';
   if (!specialLine && !sequenceLine && !plannedLine) {
     if (firstOpeningHit) pushDialogue('opening_recognized', {}, true);
