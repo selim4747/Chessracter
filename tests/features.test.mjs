@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
 import { avatarSvg } from '../src/lib/avatar.js';
 import { botAdvantage, chooseBotMove, computeGameMood, findBookMove, playstyleLabel, staticEvalWhite } from '../src/lib/bot.js';
@@ -291,6 +292,26 @@ test('PGN book uses position keys and reads White moves as Black moves', () => {
   position.move('Nf3');
   assert.equal(findBookMove(position, whiteOnly)?.san, 'Nf6');
   assert.equal(mirrorFen('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e3 0 1'), 'rnbqkbnr/pppp1ppp/8/4p3/8/8/PPPPPPPP/RNBQKBNR b KQkq e6');
+});
+
+test('real Chess.com PGN with Selim125 on both colors feeds only his moves', () => {
+  const pgn = readFileSync(new URL('./fixtures/selim125-chesscom.pgn', import.meta.url), 'utf8');
+  const collection = parsePgnCollection(pgn);
+  assert.equal(collection.errors.length, 0);
+  assert.equal(collection.games.length, 3);
+  const profile = analyzePgn(pgn, {}, { playerName: 'Selim125' });
+  assert.equal(profile.player.mode, 'input');
+  assert.equal(profile.player.whiteGames, 1);
+  assert.equal(profile.player.blackGames, 2);
+  assert.equal(profile.player.matchedGames, 3);
+  assert.equal(profile.player.rotation, 'alternating');
+  const moves = profile.moveFingerprint.map((entry) => entry.move);
+  for (const own of ['d4', 'c3', 'e5', 'c6', 'Ne7', 'f6']) assert.ok(moves.includes(own), own);
+  for (const rival of ['Qxa5', 'Bb3', 'Qh5+']) assert.ok(!moves.includes(rival), rival);
+  // As Black in two games Selim answered 1. e4 with 1...e5, so the live bot does the same.
+  const afterE4 = new Chess();
+  afterE4.move('e4');
+  assert.equal(findBookMove(afterE4, profile)?.san, 'e5');
 });
 
 test('TR and EN dictionaries have the same keys with no empty values', () => {
