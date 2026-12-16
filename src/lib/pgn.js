@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { t } from './i18n.js';
 
 export const SAMPLE_PGN = `[Event "Chessracter sample"]
 [Site "Local Lab"]
@@ -46,5 +47,23 @@ export function parsePgnCollection(pgnText, maxGames = 100) {
 
 export function formatPgnSummary(collection) {
   const plies = collection.games.reduce((sum, game) => sum + game.plyCount, 0);
-  return `${collection.games.length} oyun · ${plies} yarım hamle${collection.truncated ? ` · ilk ${collection.maxGames} işlendi` : ''}`;
+  const summary = t(collection.games.length === 1 ? 'pgn.summaryOne' : 'pgn.summary', { games: collection.games.length, plies });
+  return collection.truncated ? `${summary}${t('pgn.summaryTruncated', { max: collection.maxGames })}` : summary;
+}
+
+// Builds a PGN of the live match, including the moves played by the bot.
+export function buildGamePgn(moves = [], { white = 'Player', black = 'Bot', event = 'Chessracter live match', date = new Date() } = {}) {
+  const chess = new Chess();
+  for (const move of moves) {
+    try {
+      chess.move({ from: move.from, to: move.to, promotion: move.promotion || 'q' });
+    } catch {
+      break;
+    }
+  }
+  const iso = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  const dateTag = `${iso.getUTCFullYear()}.${String(iso.getUTCMonth() + 1).padStart(2, '0')}.${String(iso.getUTCDate()).padStart(2, '0')}`;
+  const result = chess.isCheckmate() ? (chess.turn() === 'w' ? '0-1' : '1-0') : chess.isDraw() || chess.isStalemate() ? '1/2-1/2' : '*';
+  chess.header('Event', event, 'Site', 'Chessracter', 'Date', dateTag, 'White', white, 'Black', black, 'Result', result);
+  return chess.pgn();
 }

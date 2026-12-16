@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzePgn } from '../src/lib/analyzer.js';
 import { SAMPLE_PGN, parsePgnCollection } from '../src/lib/pgn.js';
-import { createDialogueManager } from '../src/lib/dialogue.js';
+import { createDialogueManager, derivePersonality, dialogueText } from '../src/lib/dialogue.js';
+import { setLanguage, t } from '../src/lib/i18n.js';
 import { getDefaultCharacter } from '../src/data/characters.js';
 
 test('sample PGN becomes a usable DNA profile', () => {
@@ -45,6 +46,37 @@ test('dialogue manager supports special SAN and three-move sequences', () => {
   assert.equal(manager.choose('move_sequence', { ...base, move_number: 1, sequenceStep: 1 }).rendered, 'Birinci');
   assert.equal(manager.choose('move_sequence', { ...base, move_number: 2, sequenceStep: 2 }).rendered, 'İkinci');
   assert.equal(manager.choose('move_sequence', { ...base, move_number: 3, sequenceStep: 3 }).rendered, 'Üçüncü');
+});
+
+test('planned d4 c3 dialogue derives playful personality without a personality field', () => {
+  const item = {
+    id: 'd4c3', trigger: 'planned_sequence', cooldownMoves: 0,
+    conditions: { plannedMoves: ['d4', 'c3'], sequenceStep: 2 },
+    text: 'Piyon ikilisi tamam!', textEn: 'Pawn duo complete!'
+  };
+  assert.equal(item.personality, undefined);
+  assert.equal(derivePersonality(item), 'playful');
+  const manager = createDialogueManager([item]);
+  const chosen = manager.choose('planned_sequence', { opening: 'Unclassified opening', evalDiff: 0, move_number: 2, sequenceStep: 2, moveHistorySan: ['d4', 'c3'] });
+  assert.equal(chosen.personality, 'playful');
+  assert.equal(chosen.rendered, 'Piyon ikilisi tamam!');
+  setLanguage('en');
+  assert.equal(dialogueText(item, 'en'), 'Pawn duo complete!');
+  assert.equal(t('tab.studio'), 'Dialogue studio');
+  setLanguage('tr');
+  assert.equal(t('tab.studio'), 'Diyalog stüdyosu');
+  assert.equal(dialogueText({ id: 'only-tr', text: 'Sadece Türkçe' }, 'en'), 'Sadece Türkçe');
+});
+
+test('every bundled dialogue has Turkish and English text', () => {
+  for (const id of ['vera', 'milo']) {
+    const pack = getDefaultCharacter(id);
+    for (const item of pack.dialogues) {
+      assert.ok(item.text?.trim(), `${item.id} tr`);
+      assert.ok(item.textEn?.trim(), `${item.id} en`);
+    }
+    assert.ok(pack.profile.titleEn && pack.profile.taglineEn);
+  }
 });
 
 test('PGN collection is capped at 100 games and reports truncation', () => {
