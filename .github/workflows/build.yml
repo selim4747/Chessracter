@@ -11,6 +11,9 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_VERSION: '1.2.0'
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -22,16 +25,25 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Check app version
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          echo "Workflow version: $APP_VERSION"
+          echo "Package version: $PKG_VERSION"
+          test "$PKG_VERSION" = "$APP_VERSION"
       - name: Install dependencies
         run: npm ci
       - name: Test
         run: npm test
       - name: Build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
       - name: Upload web build
         uses: actions/upload-artifact@v4
         with:
-          name: chessracter-web-${{ github.sha }}
+          name: chessracter-web-${{ env.APP_VERSION }}-${{ github.sha }}
           path: dist
 
   android:
@@ -61,18 +73,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Build web assets
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
       - name: Sync Capacitor Android
         run: npx cap sync android
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon -PappVersion="$APP_VERSION"
       - name: Verify APK exists
         run: test -s android/app/build/outputs/apk/debug/app-debug.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: chessracter-android-${{ github.sha }}
+          name: chessracter-android-${{ env.APP_VERSION }}-${{ github.sha }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -84,15 +99,16 @@ jobs:
       - name: Download web build
         uses: actions/download-artifact@v4
         with:
-          name: chessracter-web-${{ github.sha }}
+          name: chessracter-web-${{ env.APP_VERSION }}-${{ github.sha }}
           path: release
       - name: Download Android APK
         uses: actions/download-artifact@v4
         with:
-          name: chessracter-android-${{ github.sha }}
+          name: chessracter-android-${{ env.APP_VERSION }}-${{ github.sha }}
           path: release
       - name: Package release
         run: |
+          test "v${APP_VERSION}" = "${GITHUB_REF_NAME}"
           test -s release/app-debug.apk
           mv release/app-debug.apk Chessracter-${GITHUB_REF_NAME}.apk
           tar -czf Chessracter-${GITHUB_REF_NAME}.tar.gz -C release .

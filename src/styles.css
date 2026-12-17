@@ -145,3 +145,38 @@ html { filter:grayscale(1); }
   .bubble-body p { font-size:11px; }
   .chat-controls { padding:0 12px 10px; }
 }
+
+/* Legal move highlights (gray-blue). */
+.board-square.legal::before { content:''; position:absolute; inset:0; background:rgba(120,140,170,.28); pointer-events:none; z-index:1; }
+.board-square.legal::after { content:''; position:absolute; top:50%; left:50%; width:26%; height:26%; border-radius:50%; background:rgba(120,140,170,.55); transform:translate(-50%,-50%); pointer-events:none; z-index:1; }
+.board-square.legal:has(.piece)::after { width:86%; height:86%; border-radius:50%; background:transparent; box-shadow:inset 0 0 0 4px rgba(120,140,170,.45); }
+.board-square.hint { box-shadow:inset 0 0 0 3px rgba(139,188,200,.6); }
+.clock-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 6px; font-size:11px; }
+.clock-bar select { background:#0f151a; border:1px solid var(--line); color:var(--text); border-radius:5px; padding:4px 6px; }
+.clock-time { padding:4px 8px; border:1px solid var(--line); border-radius:5px; color:#93a3aa; }
+.clock-time.active { color:#0e1318; background:#dfe9ee; border-color:#dfe9ee; font-weight:600; }
+.clock-difficulty { display:flex; gap:4px; align-items:center; }
+.clock-timeout { color:var(--red); font-weight:600; }
+.gameover-overlay { position:absolute; inset:0; display:grid; place-items:center; background:rgba(11,15,20,.78); z-index:7; border-radius:8px; }
+.gameover-card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:22px; text-align:center; min-width:220px; }
+.gameover-card h3 { margin:0 0 6px; font:600 20px 'Space Grotesk'; }
+.gameover-actions { display:flex; gap:8px; justify-content:center; margin-top:12px; }
+.scoreboard { display:flex; gap:10px; justify-content:center; margin-top:8px; font:10px 'IBM Plex Mono'; color:#93a3aa; }
+.saved-games { margin:10px 0; padding:10px; border:1px solid var(--line); border-radius:8px; background:rgba(17,23,30,.86); }
+.saved-games-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font:9px 'IBM Plex Mono'; color:#93a3aa; }
+.saved-game-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 0; border-top:1px solid rgba(38,48,58,.7); font-size:11px; }
+.saved-game-row span { flex:1; min-width:120px; }
+
+/* Cloud account panel. */
+.cloud-section .cloud-card { border:1px solid var(--line); border-radius:8px; background:rgba(255,255,255,.02); padding:10px; display:flex; flex-direction:column; gap:8px; }
+.cloud-card p { margin:0; color:var(--muted); font-size:10px; line-height:1.4; }
+.cloud-form { display:flex; flex-direction:column; gap:6px; }
+.cloud-form input { width:100%; background:#0d1418; border:1px solid var(--line); border-radius:6px; padding:7px 8px; color:var(--text); font-size:11px; outline:none; }
+.cloud-form input:focus { border-color:var(--amber); }
+.cloud-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.cloud-actions button { flex:1; padding:7px 8px; font-size:10px; }
+.cloud-actions button:disabled { opacity:.55; cursor:default; }
+.cloud-note { color:var(--soft) !important; }
+.cloud-note.error { color:var(--red) !important; }
+.cloud-user { font-size:11px; color:#d4e1e3; overflow-wrap:anywhere; }
+.cloud-section .section-label { margin-bottom:0; }
