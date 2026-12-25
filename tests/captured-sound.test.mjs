@@ -28,7 +28,7 @@ test('computeCapturedMaterial tracks captures in descending order and computes a
 });
 
 test('computeCapturedMaterial falls back to board piece counts for custom FENs without history', () => {
-  const fenChess = new Chess('4k3/p7/8/8/8/8/8/R3K3 w - - 0 1');
+  const fenChess = new Chess('3qk3/p7/8/8/8/8/8/R3K3 w - - 0 1');
   const res = computeCapturedMaterial(fenChess);
   assert.equal(res.blackAdvantage, 5);
   assert.equal(res.whiteAdvantage, 0);
