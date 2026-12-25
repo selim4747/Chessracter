@@ -114,7 +114,7 @@ const state = {
   difficulty: readPref(DIFFICULTY_KEY, 'medium') || 'medium',
   hint: null,
   gameOverRecorded: false,
-  clock: { enabled: false, preset: readPref(CLOCK_KEY, '5+3'), whiteMs: 300000, blackMs: 300000, inc: 0, runningSide: 'w', interval: null },
+  clock: { enabled: false, preset: readPref(CLOCK_KEY, '5+3'), whiteMs: 300000, blackMs: 300000, inc: 0, runningSide: 'w', interval: null, timeoutWinner: null },
   savedGames: [],
   soundEnabled: readPref(SOUND_KEY, true) !== false,
   cloudUser: null,
@@ -123,7 +123,6 @@ const state = {
   cloudError: '',
   cloudNote: '',
   showSavedGames: false,
-  showAnalysis: false,
   lastSpokenPly: -1,
   lastPlayerMoveAt: null,
   flipped: readPref(FLIP_KEY, false) === true,
@@ -251,6 +250,19 @@ function clockPresetMs(preset) {
   return { whiteMs: minutes * 60000, blackMs: minutes * 60000, inc: increment * 1000 };
 }
 
+function updateClockDisplay() {
+  const whiteEl = app.querySelector('[data-clock-side="w"]');
+  const blackEl = app.querySelector('[data-clock-side="b"]');
+  if (whiteEl) {
+    whiteEl.textContent = `${t('clock.white')}: ${formatMs(state.clock.whiteMs)}`;
+    whiteEl.classList.toggle('active', state.clock.runningSide === 'w');
+  }
+  if (blackEl) {
+    blackEl.textContent = `${t('clock.black')}: ${formatMs(state.clock.blackMs)}`;
+    blackEl.classList.toggle('active', state.clock.runningSide === 'b');
+  }
+}
+
 function startClock() {
   stopClock();
   if (!state.clock.enabled) return;
@@ -259,13 +271,14 @@ function startClock() {
   state.clock.blackMs = preset.blackMs;
   state.clock.inc = preset.inc;
   state.clock.runningSide = 'w';
+  state.clock.timeoutWinner = null;
   state.clock.interval = window.setInterval(() => {
-    if (!state.clock.enabled || state.chess.isGameOver()) { stopClock(); return; }
+    if (!state.clock.enabled || state.chess.isGameOver() || state.clock.timeoutWinner) { stopClock(); return; }
     if (state.clock.runningSide === 'w') state.clock.whiteMs -= 1000;
     else state.clock.blackMs -= 1000;
-    if (state.clock.whiteMs <= 0) { state.clock.whiteMs = 0; state.chess = state.chess; /* timeout */ handleTimeout('w'); }
-    if (state.clock.blackMs <= 0) { state.clock.blackMs = 0; handleTimeout('b'); }
-    render();
+    if (state.clock.whiteMs <= 0) { state.clock.whiteMs = 0; handleTimeout('w'); return; }
+    if (state.clock.blackMs <= 0) { state.clock.blackMs = 0; handleTimeout('b'); return; }
+    updateClockDisplay();
   }, 1000);
 }
 
@@ -275,8 +288,7 @@ function stopClock() {
 
 function handleTimeout(side) {
   stopClock();
-  if (state.chess.isGameOver()) return;
-  // Force game over by setting a flag? chess.js has no timeout. We'll just record and render overlay via state.
+  if (state.chess.isGameOver() || state.clock.timeoutWinner) return;
   state.clock.timeoutWinner = side === 'w' ? 'b' : 'w';
   state.gameOverRecorded = true;
   recordGameResultTimeout(side);
@@ -297,7 +309,7 @@ function recordGameResult() {
   const id = state.profile.id || 'unknown';
   scores[id] = scores[id] || { w: 0, l: 0, d: 0 };
   if (state.chess.isDraw() || state.chess.isStalemate()) scores[id].d += 1;
-  else if (state.chess.turn() === 'w') scores[id].l += 1; // black won, bot (black? actually bot may be either color; assume bot is black)
+  else if (state.chess.turn() === 'w') scores[id].l += 1;
   else scores[id].w += 1;
   writeScores(scores);
 }
@@ -436,6 +448,7 @@ function resetGame({ speak = true } = {}) {
   state.bubble = null;
   state.hint = null;
   state.gameOverRecorded = false;
+  state.clock.timeoutWinner = null;
   stopClock();
   if (state.clock.enabled) startClock();
   clearTraits();
@@ -529,7 +542,14 @@ function loadGame(id) {
   if (!entry) return;
   stopClock();
   state.chess = new Chess();
-  try { state.chess.loadPgn(entry.pgn); } catch { state.chess = new Chess(); }
+  let loadFailed = false;
+  try {
+    state.chess.loadPgn(entry.pgn);
+  } catch {
+    state.chess = new Chess();
+    loadFailed = true;
+  }
+  if (loadFailed) state.repoStatus = t('status.uploadFailed');
   state.selectedSquare = null;
   state.hint = null;
   state.moves = state.chess.history({ verbose: true });
@@ -647,8 +667,8 @@ function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
   }
   const moves = state.moves;
   const specialLine = pushDialogue('special_move', {}, true);
-  const sequenceStep = Math.min(moves.length, 3);
-  const sequenceLine = pushDialogue('move_sequence', { sequenceStep }, true);
+  const sequenceStep = moves.length <= 3 ? moves.length : 0;
+  const sequenceLine = sequenceStep ? pushDialogue('move_sequence', { sequenceStep }, true) : null;
   const sameSideHistory = moves.filter((playedMove) => playedMove.color === move.color).map((playedMove) => playedMove.san);
   const plannedLine = pushDialogue('planned_sequence', { sequenceStep: sameSideHistory.length, moveHistorySan: sameSideHistory }, true);
 
@@ -729,7 +749,7 @@ function scheduleBotMove() {
 }
 
 function tryMove(square) {
-  if (state.botThinking || state.chess.turn() !== 'w') return;
+  if (state.botThinking || state.chess.turn() !== 'w' || state.clock.timeoutWinner) return;
   const piece = state.chess.get(square);
   if (!state.selectedSquare) {
     if (piece?.color === state.chess.turn()) state.selectedSquare = square;
@@ -792,12 +812,12 @@ function renderCharacterCard(profile, saved = false) {
   const sharpness = profile.stats?.tacticalSharpness || 0;
   const tactLabel = lang() === 'en' ? 'tact.' : 'taktik';
   return `<button class="character-card ${profile.id === state.selectedId ? 'active' : ''}" data-character="${escapeHtml(profile.id)}" style="--accent:${escapeHtml(profile.accent || '#a8a8a8')}">
-      <div class="character-card-top"><span class="status-dot"></span><span class="mono tiny">${mode}</span><span class="more">···</span></div>
-      <div class="character-name">${escapeHtml(profile.name)}</div>
-      <div class="character-title">${escapeHtml(localizedField(profile, 'title'))}</div>
-      <div class="mini-signal"><span style="width:${Math.round(sharpness * 100)}%"></span></div>
-      <div class="character-foot"><span>${code}</span><b>${pct(sharpness)} ${tactLabel}</b></div>
-    </button>`;
+    <div class="character-card-top"><span class="status-dot"></span><span class="mono tiny">${mode}</span><span class="more">···</span></div>
+    <div class="character-name">${escapeHtml(profile.name)}</div>
+    <div class="character-title">${escapeHtml(localizedField(profile, 'title'))}</div>
+    <div class="mini-signal"><span style="width:${Math.round(sharpness * 100)}%"></span></div>
+    <div class="character-foot"><span>${code}</span><b>${pct(sharpness)} ${tactLabel}</b></div>
+  </button>`;
 }
 
 function renderCharacterList() {
@@ -903,16 +923,16 @@ function formatMs(ms) {
 function renderClock() {
   if (!state.clock.enabled) {
     return `<div class="clock-bar"><button class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.enable')}</button>
-      <select id="clock-preset"><option value="3+2" ${state.clock.preset==='3+2'?'selected':''}>3+2</option><option value="5+3" ${state.clock.preset==='5+3'?'selected':''}>5+3</option><option value="10+0" ${state.clock.preset==='10+0'?'selected':''}>10+0</option></select>
-      <span class="clock-difficulty">${t('difficulty.label')}: ${['easy','medium','hard'].map((d) => `<button class="trigger-button ${state.difficulty===d?'active':''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.'+d)}</button>`).join('')}</span>
+      <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
+      <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
     </div>`;
   }
-  const timeout = state.clock.timeoutWinner ? (state.clock.timeoutWinner === 'w' ? t('clock.whiteTimeout') : t('clock.blackTimeout')) : '';
+  const timeout = state.clock.timeoutWinner ? (state.clock.timeoutWinner === 'b' ? t('clock.whiteTimeout') : t('clock.blackTimeout')) : '';
   return `<div class="clock-bar"><button class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.disable')}</button>
-    <span class="clock-time ${state.clock.runningSide==='w'?'active':''}">${t('clock.white')}: ${formatMs(state.clock.whiteMs)}</span>
-    <span class="clock-time ${state.clock.runningSide==='b'?'active':''}">${t('clock.black')}: ${formatMs(state.clock.blackMs)}</span>
-    <select id="clock-preset"><option value="3+2" ${state.clock.preset==='3+2'?'selected':''}>3+2</option><option value="5+3" ${state.clock.preset==='5+3'?'selected':''}>5+3</option><option value="10+0" ${state.clock.preset==='10+0'?'selected':''}>10+0</option></select>
-    <span class="clock-difficulty">${t('difficulty.label')}: ${['easy','medium','hard'].map((d) => `<button class="trigger-button ${state.difficulty===d?'active':''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.'+d)}</button>`).join('')}</span>
+    <span class="clock-time ${state.clock.runningSide === 'w' ? 'active' : ''}" data-clock-side="w">${t('clock.white')}: ${formatMs(state.clock.whiteMs)}</span>
+    <span class="clock-time ${state.clock.runningSide === 'b' ? 'active' : ''}" data-clock-side="b">${t('clock.black')}: ${formatMs(state.clock.blackMs)}</span>
+    <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
+    <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
     ${timeout ? `<span class="clock-timeout">${timeout}</span>` : ''}
   </div>`;
 }
@@ -921,11 +941,11 @@ function renderGameOver() {
   const isOver = state.chess.isGameOver() || state.clock.timeoutWinner;
   if (!isOver) return '';
   let result = '';
-  if (state.clock.timeoutWinner) result = state.clock.timeoutWinner === 'w' ? t('gameover.blackWins') : t('gameover.whiteWins');
+  if (state.clock.timeoutWinner) result = state.clock.timeoutWinner === 'w' ? t('gameover.whiteWins') : t('gameover.blackWins');
   else if (state.chess.isDraw() || state.chess.isStalemate()) result = t('gameover.draw');
   else result = state.chess.turn() === 'w' ? t('gameover.blackWins') : t('gameover.whiteWins');
   const scores = readScores();
-  const s = scores[state.profile.id] || { w:0, l:0, d:0 };
+  const s = scores[state.profile.id] || { w: 0, l: 0, d: 0 };
   return `<div class="gameover-overlay"><div class="gameover-card"><h3>${result}</h3><p>${escapeHtml(state.profile.name)}</p><div class="scoreboard"><span>${t('scoreboard.w')}: ${s.w}</span><span>${t('scoreboard.l')}: ${s.l}</span><span>${t('scoreboard.d')}: ${s.d}</span></div><div class="gameover-actions"><button class="primary-button" data-action="reset">${t('action.newGame')}</button><button class="ghost-button" data-action="save-game">${t('action.saveGame')}</button></div></div></div>`;
 }
 
@@ -981,7 +1001,7 @@ function renderAnalysis() {
   }
   const gradeColor = (g) => g === 'blunder' ? 'var(--red)' : g === 'mistake' ? 'var(--red)' : g === 'inaccuracy' ? 'var(--amber)' : g === 'best' ? 'var(--green)' : 'var(--soft)';
   return `<section class="inspector-card"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div></div>
-    <div class="move-list">${rows.length ? rows.map((r) => `<div class="move-row"><span>${Math.floor(r.i/2)+1}${r.color==='w'?'':'...'}</span><b style="color:${gradeColor(r.grade)}">${r.san}</b><span class="mono tiny">${r.grade}</span><span class="mono tiny">${t('analysis.best')}: ${r.bestMove}</span></div>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
+    <div class="move-list">${rows.length ? rows.map((r) => `<div class="move-row"><span>${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '' : '...'}</span><b style="color:${gradeColor(r.grade)}">${r.san}</b><span class="mono tiny">${r.grade}</span><span class="mono tiny">${t('analysis.best')}: ${r.bestMove}</span></div>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
   </section>`;
 }
 
@@ -993,14 +1013,14 @@ function renderCloudPanel() {
   if (state.cloudUser) {
     return `<div class="cloud-card"><b class="cloud-user">${escapeHtml(state.cloudUser.email || state.cloudUser.id)}</b><div class="cloud-actions"><button class="ghost-button" data-action="cloud-sync" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.sync')}</button><button class="ghost-button" data-action="cloud-signout" ${state.cloudBusy ? 'disabled' : ''}>${t('cloud.signOut')}</button></div>${notes}</div>`;
   }
-  return `<div class="cloud-card"><form id="cloud-form" class="cloud-form"><input name="email" type="email" autocomplete="email" placeholder="${t('cloud.email')}" value="${escapeHtml(state.cloudEmail)}"/><input name="password" type="password" autocomplete="current-password" placeholder="${t('cloud.password')}"/><div class="cloud-actions"><button class="ghost-button" type="submit" name="cloudAction" value="signin" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.signIn')}</button><button class="primary-button" type="submit" name="cloudAction" value="signup" ${state.cloudBusy ? 'disabled' : ''}>${t('cloud.signUp')}</button></div></form>${notes}</div>`;
+  return `<div class="cloud-card"><form id="cloud-form" class="cloud-form"><input name="email" type="email" autocomplete="email" placeholder="${t('cloud.email')}" value="${escapeHtml(state.cloudEmail)}"/><input name="password" type="password" autocomplete="current-password" placeholder="${t('cloud.password')}"/><div class="cloud-actions"><button class="ghost-button" type="submit" name="cloudAction" value="signin" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.signIn')}</button><button class="primary-button" type="submit" name="cloudAction" value="signup" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.signUp')}</button></div></form>${notes}</div>`;
 }
 
 function renderMain() {
   const profile = state.profile;
   const savedCount = readSavedCharacters().length;
   const openLabel = state.opening === 'Opening not locked' ? t('match.openingScan') : state.opening === 'Unclassified opening' ? t('match.unclassified') : escapeHtml(state.opening.toUpperCase());
-  return `<div class="workspace"><aside class="sidebar"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button></div></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div><div class="top-actions"><span class="engine-status"><i></i> ${t('engine.ready')}</span><button class="ghost-button" data-action="reset">${t('action.newGame')}</button><button class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${state.analysis ? `${state.analysis.evalCp >= 0 ? '+' : ''}${(state.analysis.evalCp / 100).toFixed(2)}` : '+0.00'}</strong><span class="eval-label">${t('match.evalNote')}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-top-labels"><span></span>${(state.flipped ? ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'] : ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']).map((file) => `<span>${file}</span>`).join('')}</div><div class="board-body"><div class="board-ranks">${(state.flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1]).map((rank) => `<span>${rank}</span>`).join('')}</div><div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button class="action-button" data-action="analyze"><span>◌</span> ${t('action.analyze')}</button><button class="action-button" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button class="action-button subtle" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  return `<div class="workspace"><aside class="sidebar"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div><div class="top-actions"><span class="engine-status"><i></i> ${t('engine.ready')}</span><button class="ghost-button" data-action="reset">${t('action.newGame')}</button><button class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${state.analysis ? `${state.analysis.evalCp >= 0 ? '+' : ''}${(state.analysis.evalCp / 100).toFixed(2)}` : '+0.00'}</strong><span class="eval-label">${t('match.evalNote')}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-top-labels"><span></span>${(state.flipped ? ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'] : ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']).map((file) => `<span>${file}</span>`).join('')}</div><div class="board-body"><div class="board-ranks">${(state.flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1]).map((rank) => `<span>${rank}</span>`).join('')}</div><div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button class="action-button" data-action="analyze"><span>◌</span> ${t('action.analyze')}</button><button class="action-button" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button class="action-button subtle" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock()}
 ${state.showSavedGames ? renderSavedGames() : ''}
 ${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${candidate.score.toFixed(2)}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
@@ -1063,7 +1083,7 @@ function handlePgnUpload(file) {
       : `${player.name} · ${t(`player.rotation.${player.rotation}`)} · ${playerSummary} · ${profile.analysisNotes.engine}`;
     state.repoStatus = t('status.pgnSaved');
     state.repoSource = 'local:pgn-analysis';
-    activatePack(saveAnalyzedCharacter(profile, state.activePack.dialogues));
+    activatePack(saveAnalyzedCharacter(profile, getDefaultCharacter('vera').dialogues));
   };
   reader.readAsText(file);
 }
@@ -1233,7 +1253,7 @@ app.addEventListener('click', (event) => {
     state.pgnSummary = t('status.sampleSummary');
     state.repoStatus = t('status.sampleSaved');
     state.repoSource = 'local:pgn-analysis';
-    activatePack(saveAnalyzedCharacter(profile, state.activePack.dialogues));
+    activatePack(saveAnalyzedCharacter(profile, getDefaultCharacter('vera').dialogues));
     return;
   }
   if (action === 'analyze') {
@@ -1248,7 +1268,7 @@ app.addEventListener('click', (event) => {
         name: positionName,
         accent: state.profile.accent
       });
-      const pack = saveAnalyzedCharacter(profile, state.activePack.dialogues);
+      const pack = saveAnalyzedCharacter(profile, getDefaultCharacter('vera').dialogues);
       state.repoStatus = engineNote || t('status.positionSaved');
       state.repoSource = 'local:position-analysis';
       state.uploadNote = t('status.positionNote', { engine: analysis.engine });
