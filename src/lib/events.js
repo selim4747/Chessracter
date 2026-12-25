@@ -8,17 +8,21 @@ export function detectMoveEvents({
   openingLocked = false,
   botAdv = 0,
   pieceCount = 32,
-  thinkMs = null
+  thinkMs = null,
+  playerColor = 'w'
 } = {}) {
   const events = [];
   if (!move) return events;
-  const playerMove = move.color === 'w';
+  const botColor = playerColor === 'w' ? 'b' : 'w';
+  const playerMove = move.color === playerColor;
   const openingKnown = Boolean(openingLocked && opening && opening !== 'Unclassified opening' && opening !== 'Opening not locked');
   const san = move.san || '';
   const isCheck = san.includes('+') || san.includes('#');
-  const delta = afterEval - beforeEval;
+  // beforeEval and afterEval are always from White's point of view.
+  const deltaWhite = afterEval - beforeEval;
+  const playerDelta = playerColor === 'w' ? deltaWhite : -deltaWhite;
 
-  if (move.color === 'b' && moves.filter((playedMove) => playedMove.color === 'b').length === 1) {
+  if (move.color === botColor && moves.filter((playedMove) => playedMove.color === botColor).length === 1) {
     events.push({ trigger: 'bot_first_move', extra: { last_move: san }, force: true });
   }
   if (moves.length === 2 && openingKnown) {
@@ -33,10 +37,10 @@ export function detectMoveEvents({
   if (isCheck) events.push({ trigger: 'check_given', extra: { last_move: san } });
   if (playerMove && isCheck) events.push({ trigger: 'in_check', extra: { last_move: san } });
   if (moves.length === 4 && openingKnown) events.push({ trigger: 'playing_own_prep', extra: { last_move: san } });
-  // Eval swing from White's (the player's) point of view.
-  if (playerMove && delta <= -250) events.push({ trigger: 'blunder_opponent', extra: { last_move: san } });
-  if (!playerMove && delta >= 250) events.push({ trigger: 'blunder_self', extra: { last_move: san } });
-  if (Math.abs(delta) >= 250 && moves.length >= 4) events.push({ trigger: 'critical_position', extra: { last_move: san } });
+  // Player's POV eval swing: <= -250 means player blundered; >= +250 on bot's move means bot blundered.
+  if (playerMove && playerDelta <= -250) events.push({ trigger: 'blunder_opponent', extra: { last_move: san } });
+  if (!playerMove && playerDelta >= 250) events.push({ trigger: 'blunder_self', extra: { last_move: san } });
+  if (Math.abs(deltaWhite) >= 250 && moves.length >= 4) events.push({ trigger: 'critical_position', extra: { last_move: san } });
   if (botAdv >= 3) events.push({ trigger: 'material_ahead' });
   else if (botAdv <= -3) events.push({ trigger: 'material_behind' });
   if (moves.length >= 16 && pieceCount <= 10) events.push({ trigger: 'endgame_entered', extra: { last_move: san } });

@@ -306,7 +306,25 @@ const DICT = {
     'piece.q': 'Vezir',
     'piece.r': 'Kale',
     'piece.b': 'Fil',
-    'piece.n': 'At'
+    'piece.n': 'At',
+    'side.label': 'Taraf',
+    'side.w': 'Beyaz',
+    'side.b': 'Siyah',
+    'side.random': 'Rastgele',
+    'character.rename': 'Adı değiştir',
+    'character.delete': 'Karakteri sil',
+    'character.confirmDelete': 'Silinsin mi?',
+    'character.confirmYes': 'Evet, sil',
+    'character.cancel': 'İptal',
+    'character.save': 'Kaydet',
+    'character.renamed': 'Karakter adı güncellendi: {name}',
+    'character.deleted': 'Karakter silindi: {name}',
+    'replay.first': 'Başlangıca git',
+    'replay.prev': 'Önceki hamle',
+    'replay.next': 'Sonraki hamle',
+    'replay.live': 'Canlı konuma dön',
+    'replay.banner': 'Geçmiş inceleniyor · yarım hamle {ply}/{total}',
+    'replay.returnLive': 'Canlıya dön'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -612,7 +630,25 @@ const DICT = {
     'piece.q': 'Queen',
     'piece.r': 'Rook',
     'piece.b': 'Bishop',
-    'piece.n': 'Knight'
+    'piece.n': 'Knight',
+    'side.label': 'Side',
+    'side.w': 'White',
+    'side.b': 'Black',
+    'side.random': 'Random',
+    'character.rename': 'Rename',
+    'character.delete': 'Delete character',
+    'character.confirmDelete': 'Delete?',
+    'character.confirmYes': 'Yes, delete',
+    'character.cancel': 'Cancel',
+    'character.save': 'Save',
+    'character.renamed': 'Character renamed: {name}',
+    'character.deleted': 'Character deleted: {name}',
+    'replay.first': 'Go to start',
+    'replay.prev': 'Previous move',
+    'replay.next': 'Next move',
+    'replay.live': 'Return to live',
+    'replay.banner': 'Viewing history · ply {ply}/{total}',
+    'replay.returnLive': 'Back to live'
   }
 };
 

@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { mirrorFen } from './analyzer.js';
 
 const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
@@ -25,9 +26,10 @@ export function materialBalance(chess) {
   return white - black;
 }
 
-// The bot plays Black. Positive values mean the bot is ahead.
-export function botAdvantage(chess) {
-  return -materialBalance(chess);
+// Positive values mean the bot is ahead (supports both Black and White bots).
+export function botAdvantage(chess, botColor = 'b') {
+  const diff = materialBalance(chess);
+  return botColor === 'w' ? diff : -diff;
 }
 
 function maxAttackedValue(chess, victimColor) {
@@ -74,15 +76,22 @@ function bookMatch(legal, from, to, promotion = '') {
   return legal.find((move) => move.from === from && move.to === to && (move.promotion || '') === promotion);
 }
 
+function mirrorSq(square = '') {
+  if (!square || square.length < 2) return square;
+  return `${square[0]}${9 - Number(square[1])}`;
+}
+
 // Moves that come from the PGN data of the character.
 // Position keys win: they are the player's own moves in the same position.
-// Old ply keys and ply mirrors are the fallback when the position is new.
+// When the bot plays White, analyzer.js's mirrored Black keys are un-mirrored back to White.
 export function findBookMove(chess, profile = {}) {
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
+  const turn = chess.turn();
   const history = chess.history();
   const ply = history.length + 1;
   const currentPosition = chess.fen().split(' ').slice(0, 4).join(' ');
+  const mirroredPosition = turn === 'w' ? mirrorFen(chess.fen()) : null;
   const bookEntries = Array.isArray(profile.moveFingerprint) ? profile.moveFingerprint : [];
   const positionEntries = [];
   const plyEntries = [];
@@ -97,6 +106,10 @@ export function findBookMove(chess, profile = {}) {
         const match = bookMatch(legal, from, to, promotion);
         if (match) return match;
       }
+      if (mirroredPosition && parts[0] === mirroredPosition) {
+        const match = bookMatch(legal, mirrorSq(from), mirrorSq(to), promotion);
+        if (match) return match;
+      }
       positionEntries.push({ from, to, promotion, count: Number(entry.count) || 1, ply: Number(entry.ply) || 0 });
       continue;
     }
@@ -106,18 +119,26 @@ export function findBookMove(chess, profile = {}) {
     const [from, to] = route.split('-');
     plyEntries.push({ from, to, promotion: '', count: Number(entry.count) || 1, ply: Number(entryPly) || 0 });
   }
-  const bestPlyMove = (entries) => entries
-    .filter((entry) => entry.ply === ply)
+  const bestPlyMove = (entries, targetPly) => entries
+    .filter((entry) => entry.ply === targetPly)
     .sort((a, b) => b.count - a.count)[0];
   for (const entries of [plyEntries, positionEntries]) {
-    const candidate = bestPlyMove(entries);
-    if (!candidate) continue;
-    const match = bookMatch(legal, candidate.from, candidate.to, candidate.promotion);
-    if (match) return match;
+    const direct = bestPlyMove(entries, ply);
+    if (direct) {
+      const match = bookMatch(legal, direct.from, direct.to, direct.promotion);
+      if (match) return match;
+    }
+    if (turn === 'w') {
+      const mirrored = bestPlyMove(entries, ply + 1);
+      if (mirrored) {
+        const match = bookMatch(legal, mirrorSq(mirrored.from), mirrorSq(mirrored.to), mirrored.promotion);
+        if (match) return match;
+      }
+    }
   }
   for (const opening of Array.isArray(profile.openingFingerprint) ? profile.openingFingerprint : []) {
-    // Lines that contain White moves of the player may hold the opponent's Black replies; skip them.
-    if (opening?.playerSide && opening.playerSide !== 'b') continue;
+    // Only use opening lines that actually belong to the bot's current color (or generic demo lines).
+    if (opening?.playerSide && opening.playerSide !== 'all' && opening.playerSide !== turn) continue;
     const tokens = (opening?.moves || []).flatMap((line) => String(line).trim().split(/\s+/)).filter(Boolean);
     if (!tokens.length || tokens.length < history.length) continue;
     if (!history.every((san, index) => tokens[index] === san)) continue;
@@ -293,10 +314,10 @@ export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}
 }
 
 // Game mood: the character reacts to the real position, not only to its fixed lines.
-export function computeGameMood({ chess, profile = {}, lastGrade = null } = {}) {
+export function computeGameMood({ chess, profile = {}, lastGrade = null, botColor = 'b' } = {}) {
   const stats = profile.stats || {};
   const aggressive = clamp01(stats.aggressiveness) >= 0.6;
-  const advantage = botAdvantage(chess);
+  const advantage = botAdvantage(chess, botColor);
   const playerBlundered = lastGrade === 'blunder' || lastGrade === 'mistake';
   if (advantage >= 3) return aggressive ? 'cocky' : 'confident';
   if (advantage >= 1) return 'confident';

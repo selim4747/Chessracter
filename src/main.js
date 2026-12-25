@@ -56,6 +56,7 @@ const COACH_MODE_KEY = 'chessracter:coach-mode';
 const SOUND_KEY = 'chessracter:sound-enabled';
 const FLIP_KEY = 'chessracter:flip-board';
 const COLOR_THEME_KEY = 'chessracter:color-theme';
+const PLAYER_SIDE_KEY = 'chessracter:player-side';
 
 function readPref(key, fallback) {
   try {
@@ -127,6 +128,11 @@ const state = {
   drawerOpen: false,
   lastSpokenPly: -1,
   lastPlayerMoveAt: null,
+  sidePref: ['w', 'b', 'random'].includes(readPref(PLAYER_SIDE_KEY, 'w')) ? readPref(PLAYER_SIDE_KEY, 'w') : 'w',
+  playerSide: readPref(PLAYER_SIDE_KEY, 'w') === 'b' ? 'b' : 'w',
+  viewPly: null,
+  renamingCharacterId: null,
+  confirmDeleteId: null,
   flipped: readPref(FLIP_KEY, false) === true,
   colorTheme: readPref(COLOR_THEME_KEY, true) !== false,
   showMoreActions: false,
@@ -194,6 +200,83 @@ function saveAnalyzedCharacter(profile, dialogues) {
   return pack;
 }
 
+function botSide() {
+  return state.playerSide === 'w' ? 'b' : 'w';
+}
+
+function resolvePlayerSide(pref = state.sidePref) {
+  if (pref === 'b') return 'b';
+  if (pref === 'random') return Math.random() < 0.5 ? 'w' : 'b';
+  return 'w';
+}
+
+function isViewingHistory() {
+  return state.viewPly != null && state.viewPly < state.moves.length;
+}
+
+function getDisplayChess() {
+  if (!isViewingHistory()) return state.chess;
+  const replay = new Chess();
+  for (let i = 0; i < state.viewPly; i += 1) {
+    const m = state.moves[i];
+    if (!m) break;
+    try {
+      replay.move({ from: m.from, to: m.to, promotion: m.promotion || 'q' });
+    } catch {
+      break;
+    }
+  }
+  return replay;
+}
+
+function setViewPly(ply) {
+  if (!state.moves.length) {
+    state.viewPly = null;
+    render();
+    return;
+  }
+  const clamped = Math.max(0, Math.min(state.moves.length, Number(ply) || 0));
+  state.viewPly = clamped >= state.moves.length ? null : clamped;
+  state.selectedSquare = null;
+  state.hint = null;
+  render();
+}
+
+function renameSavedCharacter(id, nextName) {
+  const clean = String(nextName || '').trim();
+  if (!clean) return;
+  const saved = readSavedCharacters();
+  const target = saved.find((entry) => entry.profile.id === id);
+  if (!target) return;
+  target.profile.name = clean;
+  writeSavedCharacters(saved);
+  if (state.selectedId === id) {
+    state.profile.name = clean;
+    state.activePack.profile.name = clean;
+  }
+  state.renamingCharacterId = null;
+  state.repoStatus = t('character.renamed', { name: clean });
+  render();
+}
+
+function deleteSavedCharacter(id) {
+  const saved = readSavedCharacters();
+  const target = saved.find((entry) => entry.profile.id === id);
+  if (!target) return;
+  const remaining = saved.filter((entry) => entry.profile.id !== id);
+  writeSavedCharacters(remaining);
+  try { localStorage.removeItem(`${CUSTOM_DIALOGUE_PREFIX}${id}`); } catch { /* private mode */ }
+  state.confirmDeleteId = null;
+  if (state.renamingCharacterId === id) state.renamingCharacterId = null;
+  state.repoStatus = t('character.deleted', { name: target.profile.name || id });
+  if (state.selectedId === id) {
+    state.selectedId = 'vera';
+    hydrateCharacter('vera');
+    return;
+  }
+  render();
+}
+
 function clearTraits() {
   state.traits = [];
 }
@@ -209,6 +292,9 @@ function activatePack(pack, { reset = true, keepGame = false } = {}) {
   state.selectedId = pack.profile.id;
   state.previewDialogue = null;
   state.pendingPromotion = null;
+  state.viewPly = null;
+  state.renamingCharacterId = null;
+  state.confirmDeleteId = null;
   state.drawerOpen = false;
   state.dialogueManager = createDialogueManager(pack.dialogues);
   clearTraits();
@@ -224,9 +310,9 @@ function activatePack(pack, { reset = true, keepGame = false } = {}) {
     state.lastSpokenPly = state.moves.length;
     state.dialogueManager.reset();
     state.lastGrade = null;
-    state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: null });
+    state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: null, botColor: botSide() });
     state.repoStatus = t('status.characterSwitched', { name: pack.profile.name });
-    if (!state.chess.isGameOver() && !state.clock.timeoutWinner && state.chess.turn() === 'b' && !state.botThinking) {
+    if (!state.chess.isGameOver() && !state.clock.timeoutWinner && state.chess.turn() === botSide() && !state.botThinking) {
       scheduleBotMove();
       return;
     }
@@ -305,7 +391,7 @@ function recordGameResultTimeout(losingSide) {
   const scores = readScores();
   const id = state.profile.id || 'unknown';
   scores[id] = scores[id] || { w: 0, l: 0, d: 0 };
-  if (losingSide === 'w') scores[id].l += 1; else scores[id].w += 1;
+  if (losingSide === state.playerSide) scores[id].l += 1; else scores[id].w += 1;
   writeScores(scores);
 }
 
@@ -314,8 +400,11 @@ function recordGameResult() {
   const id = state.profile.id || 'unknown';
   scores[id] = scores[id] || { w: 0, l: 0, d: 0 };
   if (state.chess.isDraw() || state.chess.isStalemate()) scores[id].d += 1;
-  else if (state.chess.turn() === 'w') scores[id].l += 1;
-  else scores[id].w += 1;
+  else {
+    const winner = state.chess.turn() === 'w' ? 'b' : 'w';
+    if (winner === state.playerSide) scores[id].w += 1;
+    else scores[id].l += 1;
+  }
   writeScores(scores);
 }
 
@@ -539,9 +628,13 @@ function pushCoach(graded, move) {
 function resetGame({ speak = true } = {}) {
   state.gameEpoch += 1;
   cancelLowPriorityAnalysis();
+  state.playerSide = resolvePlayerSide(state.sidePref);
+  state.flipped = state.playerSide === 'b';
+  writePref(FLIP_KEY, state.flipped);
   state.chess = new Chess();
   state.selectedSquare = null;
   state.pendingPromotion = null;
+  state.viewPly = null;
   state.lastMove = null;
   state.moves = [];
   state.analysis = analyzePosition(state.chess);
@@ -562,14 +655,16 @@ function resetGame({ speak = true } = {}) {
   clearTraits();
   if (speak) pushDialogue('game_start', {}, true);
   render();
-  refreshLiveEval();
+  if (state.chess.turn() === botSide()) scheduleBotMove();
+  else refreshLiveEval();
 }
 
 function undoMove() {
   if (state.botThinking) return;
   const history = state.chess.history({ verbose: true });
   if (!history.length) return;
-  if (history.length >= 2 && history[history.length - 1].color === 'b') {
+  if (state.playerSide === 'b' && history.length === 1) return;
+  if (history.length >= 2 && history[history.length - 1].color === botSide()) {
     state.chess.undo();
     state.chess.undo();
   } else {
@@ -577,18 +672,20 @@ function undoMove() {
   }
   state.selectedSquare = null;
   state.pendingPromotion = null;
+  state.viewPly = null;
   state.hint = null;
   state.moves = state.chess.history({ verbose: true });
   state.lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
   state.analysis = analyzePosition(state.chess);
   state.opening = currentOpening();
-  state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade });
+  state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
   state.gameEpoch += 1;
   cancelLowPriorityAnalysis();
   state.gameOverRecorded = false;
   state.clock.timeoutWinner = null;
   render();
-  refreshLiveEval();
+  if (!state.chess.isGameOver() && state.chess.turn() === botSide()) scheduleBotMove();
+  else refreshLiveEval();
 }
 
 function showHint() {
@@ -623,7 +720,9 @@ function showHint() {
 }
 
 function makeGameEntry({ source = 'manual' } = {}) {
-  const pgn = `${buildGamePgn(state.moves, { white: state.playerName, black: state.profile.name }).trim()}\n`;
+  const white = state.playerSide === 'w' ? state.playerName : state.profile.name;
+  const black = state.playerSide === 'w' ? state.profile.name : state.playerName;
+  const pgn = `${buildGamePgn(state.moves, { white, black }).trim()}\n`;
   const result = state.chess.isDraw() || state.chess.isStalemate()
     ? '1/2-1/2'
     : state.chess.isGameOver() ? (state.chess.turn() === 'w' ? '0-1' : '1-0') : '*';
@@ -631,8 +730,8 @@ function makeGameEntry({ source = 'manual' } = {}) {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     date: new Date().toISOString(),
     pgn,
-    white: state.playerName,
-    black: state.profile.name,
+    white,
+    black,
     result,
     characterId: state.profile.id || 'unknown',
     characterName: state.profile.name || '',
@@ -688,14 +787,18 @@ function loadGame(id) {
     loadFailed = true;
   }
   if (loadFailed) state.repoStatus = t('status.uploadFailed');
+  const loadedAsBlack = entry.black === state.playerName && entry.white !== state.playerName;
+  state.playerSide = loadedAsBlack ? 'b' : 'w';
+  state.flipped = state.playerSide === 'b';
   state.selectedSquare = null;
   state.pendingPromotion = null;
+  state.viewPly = null;
   state.hint = null;
   state.moves = state.chess.history({ verbose: true });
   state.lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
   state.analysis = analyzePosition(state.chess);
   state.opening = currentOpening();
-  state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: null });
+  state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: null, botColor: botSide() });
   state.gameOverRecorded = state.chess.isGameOver();
   state.clock.timeoutWinner = null;
   state.chat = [];
@@ -706,7 +809,7 @@ function loadGame(id) {
   if (state.clock.enabled) startClock();
   state.showSavedGames = false;
   render();
-  if (!state.chess.isGameOver() && state.chess.turn() === 'b') scheduleBotMove();
+  if (!state.chess.isGameOver() && state.chess.turn() === botSide()) scheduleBotMove();
   else refreshLiveEval();
 }
 
@@ -792,19 +895,22 @@ async function cloudSignOut() {
 function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
   const before = evalBefore == null ? staticEvalWhite(state.chess) : evalBefore;
   state.lastMove = move;
+  state.viewPly = null;
   sound(soundForMove(move));
   state.moves = state.chess.history({ verbose: true });
   state.analysis = analyzePosition(state.chess);
   state.opening = currentOpening();
   const afterEval = staticEvalWhite(state.chess);
-  // Coach mode grades the player's own moves; the mood follows the real position.
-  if (move.color === 'w') {
-    const graded = gradeMove(before, afterEval);
+  // Coach mode grades the player's own moves from their color's POV.
+  if (move.color === state.playerSide) {
+    const graded = state.playerSide === 'w'
+      ? gradeMove(before, afterEval)
+      : gradeMove(-before, -afterEval);
     state.lastGrade = graded.grade;
-    state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade });
+    state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
     pushCoach(graded, move);
   } else {
-    state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade });
+    state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
   }
   const moves = state.moves;
   const specialLine = pushDialogue('special_move', {}, true);
@@ -820,9 +926,10 @@ function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
     afterEval,
     opening: state.opening,
     openingLocked: state.opening !== 'Opening not locked',
-    botAdv: botAdvantage(state.chess),
+    botAdv: botAdvantage(state.chess, botSide()),
     pieceCount: state.chess.board().flat().filter(Boolean).length,
-    thinkMs: move.color === 'w' ? thinkMs : null
+    thinkMs: move.color === state.playerSide ? thinkMs : null,
+    playerColor: state.playerSide
   });
   const spoken = [];
   for (const event of events) {
@@ -840,7 +947,8 @@ function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
       pushDialogue('draw', {}, true);
       pushDialogue('game_draw', {}, true);
     } else {
-      pushDialogue(state.chess.turn() === 'w' ? 'game_loss' : 'game_win', {}, true);
+      const winner = state.chess.turn() === 'w' ? 'b' : 'w';
+      pushDialogue(winner === botSide() ? 'game_win' : 'game_loss', {}, true);
     }
   } else {
     // Clock: add increment to mover, switch running side.
@@ -857,7 +965,7 @@ function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
     pushDialogue('idle_banter');
   }
   render();
-  if (!state.chess.isGameOver() && state.chess.turn() === 'b') scheduleBotMove();
+  if (!state.chess.isGameOver() && state.chess.turn() === botSide()) scheduleBotMove();
   else if (!state.chess.isGameOver()) refreshLiveEval();
 }
 
@@ -872,7 +980,7 @@ function scheduleBotMove() {
   render();
 
   const applyCandidate = (candidate) => {
-    if (epoch !== state.gameEpoch || state.chess.fen() !== fen || state.chess.isGameOver() || state.chess.turn() !== 'b' || state.clock.timeoutWinner) {
+    if (epoch !== state.gameEpoch || state.chess.fen() !== fen || state.chess.isGameOver() || state.chess.turn() !== botSide() || state.clock.timeoutWinner) {
       state.botThinking = false;
       render();
       return;
@@ -935,7 +1043,7 @@ function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkM
 }
 
 function tryMove(square) {
-  if (state.botThinking || state.chess.turn() !== 'w' || state.clock.timeoutWinner || state.pendingPromotion) return;
+  if (state.botThinking || isViewingHistory() || state.chess.turn() !== state.playerSide || state.clock.timeoutWinner || state.pendingPromotion) return;
   const piece = state.chess.get(square);
   if (!state.selectedSquare) {
     if (piece?.color === state.chess.turn()) state.selectedSquare = square;
@@ -971,13 +1079,18 @@ function legalTargets() {
 }
 
 function boardMarkup() {
-  const board = state.chess.board();
-  const legal = legalTargets();
-  const hintFrom = state.hint?.from;
-  const hintTo = state.hint?.to;
+  const viewing = isViewingHistory();
+  const displayChess = getDisplayChess();
+  const board = displayChess.board();
+  const legal = viewing ? new Set() : legalTargets();
+  const hintFrom = viewing ? null : state.hint?.from;
+  const hintTo = viewing ? null : state.hint?.to;
   const flipped = Boolean(state.flipped);
-  const inCheck = state.chess.inCheck();
-  const turn = state.chess.turn();
+  const inCheck = displayChess.inCheck();
+  const turn = displayChess.turn();
+  const displayLastMove = viewing
+    ? (state.viewPly > 0 ? state.moves[state.viewPly - 1] : null)
+    : state.lastMove;
   const cells = [];
   for (let visualRow = 0; visualRow < 8; visualRow++) {
     for (let visualCol = 0; visualCol < 8; visualCol++) {
@@ -986,8 +1099,8 @@ function boardMarkup() {
       const piece = board[rowIndex][colIndex];
       const square = `${String.fromCharCode(97 + colIndex)}${8 - rowIndex}`;
       const dark = (rowIndex + colIndex) % 2 === 1;
-      const selected = state.selectedSquare === square;
-      const last = state.lastMove && [state.lastMove.from, state.lastMove.to].includes(square);
+      const selected = !viewing && state.selectedSquare === square;
+      const last = displayLastMove && [displayLastMove.from, displayLastMove.to].includes(square);
       const isLegal = legal.has(square);
       const isHint = square === hintFrom || square === hintTo;
       const isKingInCheck = Boolean(inCheck && piece?.type === 'k' && piece.color === turn);
@@ -1011,7 +1124,13 @@ function renderEvalBar() {
 function renderPromotionPicker() {
   if (!state.pendingPromotion) return '';
   const options = ['q', 'r', 'b', 'n'];
-  return `<div class="promotion-overlay" role="dialog" aria-modal="true" aria-label="${t('promotion.title')}"><div class="promotion-card"><div class="eyebrow">${t('promotion.title')}</div><div class="promotion-choices">${options.map((type) => `<button type="button" class="promotion-choice" data-promote="${type}" aria-label="${t(`piece.${type}`)}">${pieceSvg('w', type)}<span>${t(`piece.${type}`)}</span></button>`).join('')}</div><button type="button" class="ghost-button" data-action="cancel-promotion">${t('promotion.cancel')}</button></div></div>`;
+  return `<div class="promotion-overlay" role="dialog" aria-modal="true" aria-label="${t('promotion.title')}"><div class="promotion-card"><div class="eyebrow">${t('promotion.title')}</div><div class="promotion-choices">${options.map((type) => `<button type="button" class="promotion-choice" data-promote="${type}" aria-label="${t(`piece.${type}`)}">${pieceSvg(state.playerSide, type)}<span>${t(`piece.${type}`)}</span></button>`).join('')}</div><button type="button" class="ghost-button" data-action="cancel-promotion">${t('promotion.cancel')}</button></div></div>`;
+}
+
+function formatCharacterScore(id) {
+  const s = readScores()[id];
+  if (!s || (s.w + s.l + s.d) === 0) return '';
+  return `${s.w}${t('scoreboard.w')}·${s.l}${t('scoreboard.l')}·${s.d}${t('scoreboard.d')}`;
 }
 
 function renderCharacterCard(profile, saved = false) {
@@ -1019,13 +1138,26 @@ function renderCharacterCard(profile, saved = false) {
   const code = saved ? 'ANALYSIS' : profile.id === 'vera' ? 'VORTEX / 01' : profile.id === 'selim' ? 'SELIM / 03' : 'QUIETUS / 02';
   const sharpness = profile.stats?.tacticalSharpness || 0;
   const tactLabel = lang() === 'en' ? 'tact.' : 'taktik';
-  return `<button type="button" class="character-card ${profile.id === state.selectedId ? 'active' : ''}" data-character="${escapeHtml(profile.id)}" style="--accent:${escapeHtml(profile.accent || '#a8a8a8')}">
-    <div class="character-card-top"><span class="status-dot"></span><span class="mono tiny">${mode}</span><span class="more">···</span></div>
-    <div class="character-name">${escapeHtml(profile.name)}</div>
-    <div class="character-title">${escapeHtml(localizedField(profile, 'title'))}</div>
-    <div class="mini-signal"><span style="width:${Math.round(sharpness * 100)}%"></span></div>
-    <div class="character-foot"><span>${code}</span><b>${pct(sharpness)} ${tactLabel}</b></div>
-  </button>`;
+  const scoreBadge = formatCharacterScore(profile.id);
+  const idAttr = escapeHtml(profile.id);
+  const isRenaming = saved && state.renamingCharacterId === profile.id;
+  const isDeleting = saved && state.confirmDeleteId === profile.id;
+  const manageControls = saved
+    ? (isDeleting
+      ? `<div class="character-manage confirm"><span>${t('character.confirmDelete')}</span><button type="button" class="char-btn danger" data-character-confirm-delete="${idAttr}">${t('character.confirmYes')}</button><button type="button" class="char-btn" data-action="cancel-char-manage">${t('character.cancel')}</button></div>`
+      : isRenaming
+        ? `<form class="character-rename-form" data-rename-id="${idAttr}"><input type="text" name="name" value="${escapeHtml(profile.name)}" maxlength="40" required /><button type="submit" class="char-btn ok">${t('character.save')}</button><button type="button" class="char-btn" data-action="cancel-char-manage">×</button></form>`
+        : `<div class="character-manage"><button type="button" class="char-icon-btn" data-character-rename="${idAttr}" title="${t('character.rename')}" aria-label="${t('character.rename')}">✎</button><button type="button" class="char-icon-btn danger" data-character-delete="${idAttr}" title="${t('character.delete')}" aria-label="${t('character.delete')}">✕</button></div>`)
+    : '';
+  return `<div class="character-card-wrap ${profile.id === state.selectedId ? 'active' : ''}" style="--accent:${escapeHtml(profile.accent || '#a8a8a8')}">
+    <button type="button" class="character-card ${profile.id === state.selectedId ? 'active' : ''}" data-character="${idAttr}">
+      <div class="character-card-top"><span class="status-dot"></span><span class="mono tiny">${mode}</span>${scoreBadge ? `<span class="char-score-pill">${escapeHtml(scoreBadge)}</span>` : '<span class="more">···</span>'}</div>
+      <div class="character-name">${escapeHtml(profile.name)}</div>
+      <div class="character-title">${escapeHtml(localizedField(profile, 'title'))}</div>
+      <div class="mini-signal"><span style="width:${Math.round(sharpness * 100)}%"></span></div>
+      <div class="character-foot"><span>${code}</span><b>${pct(sharpness)} ${tactLabel}</b></div>
+    </button>${manageControls}
+  </div>`;
 }
 
 function renderCharacterList() {
@@ -1116,9 +1248,20 @@ function renderChat() {
 }
 
 function renderMoveList() {
+  const total = state.moves.length;
+  const activePly = state.viewPly == null ? total : state.viewPly;
   const pairs = [];
-  for (let i = 0; i < state.moves.length; i += 2) pairs.push({ no: i / 2 + 1, white: state.moves[i]?.san, black: state.moves[i + 1]?.san });
-  return `<section class="move-card"><div class="card-heading compact"><div><span class="eyebrow">${t('moves.eyebrow')}</span><h2>${t('moves.title')}</h2></div><span class="mono tiny">${state.moves.length} ply</span></div><div class="move-list">${pairs.length ? pairs.map((pair) => `<div class="move-row"><span>${String(pair.no).padStart(2, '0')}</span><b>${pair.white || '—'}</b><b>${pair.black || '—'}</b></div>`).join('') : `<div class="move-empty">${t('moves.empty')}</div>`}</div></section>`;
+  for (let i = 0; i < total; i += 2) {
+    pairs.push({
+      no: i / 2 + 1,
+      white: state.moves[i]?.san,
+      whitePly: i + 1,
+      black: state.moves[i + 1]?.san,
+      blackPly: i + 2
+    });
+  }
+  const controls = total ? `<div class="replay-controls" role="group" aria-label="${t('moves.title')}"><button type="button" class="replay-btn" data-replay="first" title="${t('replay.first')}" ${activePly <= 0 ? 'disabled' : ''}>|&lt;</button><button type="button" class="replay-btn" data-replay="prev" title="${t('replay.prev')}" ${activePly <= 0 ? 'disabled' : ''}>&lt;</button><button type="button" class="replay-btn" data-replay="next" title="${t('replay.next')}" ${activePly >= total ? 'disabled' : ''}>&gt;</button><button type="button" class="replay-btn" data-replay="live" title="${t('replay.live')}" ${activePly >= total ? 'disabled' : ''}>&gt;|</button></div>` : `<span class="mono tiny">0 ply</span>`;
+  return `<section class="move-card"><div class="card-heading compact"><div><span class="eyebrow">${t('moves.eyebrow')}</span><h2>${t('moves.title')}</h2></div>${controls}</div><div class="move-list">${pairs.length ? pairs.map((pair) => `<div class="move-row"><span>${String(pair.no).padStart(2, '0')}</span><button type="button" class="move-ply ${activePly === pair.whitePly ? 'active' : ''}" data-view-ply="${pair.whitePly}">${escapeHtml(pair.white || '—')}</button>${pair.black ? `<button type="button" class="move-ply ${activePly === pair.blackPly ? 'active' : ''}" data-view-ply="${pair.blackPly}">${escapeHtml(pair.black)}</button>` : '<span class="move-ply-empty">—</span>'}</div>`).join('') : `<div class="move-empty">${t('moves.empty')}</div>`}</div></section>`;
 }
 
 function formatMs(ms) {
@@ -1128,10 +1271,20 @@ function formatMs(ms) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function renderSidePicker() {
+  const opts = [
+    { id: 'w', icon: '♔', label: t('side.w') },
+    { id: 'random', icon: '⇄', label: t('side.random') },
+    { id: 'b', icon: '♚', label: t('side.b') }
+  ];
+  return `<span class="clock-side" role="group" aria-label="${t('side.label')}">${t('side.label')}: ${opts.map((opt) => `<button type="button" class="trigger-button ${state.sidePref === opt.id ? 'active' : ''}" data-action="set-side" data-side="${opt.id}" aria-pressed="${state.sidePref === opt.id}">${opt.icon} ${opt.label}</button>`).join('')}</span>`;
+}
+
 function renderClock() {
   if (!state.clock.enabled) {
     return `<div class="clock-bar"><button type="button" class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.enable')}</button>
       <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
+      ${renderSidePicker()}
       <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button type="button" class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
     </div>`;
   }
@@ -1140,6 +1293,7 @@ function renderClock() {
     <span class="clock-time ${state.clock.runningSide === 'w' ? 'active' : ''}" data-clock-side="w">${t('clock.white')}: ${formatMs(state.clock.whiteMs)}</span>
     <span class="clock-time ${state.clock.runningSide === 'b' ? 'active' : ''}" data-clock-side="b">${t('clock.black')}: ${formatMs(state.clock.blackMs)}</span>
     <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
+    ${renderSidePicker()}
     <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button type="button" class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
     ${timeout ? `<span class="clock-timeout">${timeout}</span>` : ''}
   </div>`;
@@ -1200,15 +1354,16 @@ function renderAnalysis() {
     chess.move(san);
     const evalAfter = staticEvalWhite(chess);
     let grade = '—';
-    if (color === 'w') {
-      grade = gradeMove(evalBefore, evalAfter).grade;
+    if (color === state.playerSide) {
+      grade = (state.playerSide === 'w' ? gradeMove(evalBefore, evalAfter) : gradeMove(-evalBefore, -evalAfter)).grade;
     }
     rows.push({ i, san, color, grade, bestMove, evalBefore, evalAfter });
     evalBefore = evalAfter;
   }
+  const activePly = state.viewPly == null ? state.moves.length : state.viewPly;
   const gradeColor = (g) => g === 'blunder' ? 'var(--red)' : g === 'mistake' ? 'var(--red)' : g === 'inaccuracy' ? 'var(--amber)' : g === 'best' ? 'var(--green)' : 'var(--soft)';
   return `<section class="inspector-card"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div></div>
-    <div class="move-list analysis-list">${rows.length ? rows.map((r) => `<div class="analysis-row"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(r.grade)}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></div>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
+    <div class="move-list analysis-list">${rows.length ? rows.map((r) => `<button type="button" class="analysis-row ${activePly === r.i + 1 ? 'active' : ''}" data-view-ply="${r.i + 1}"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(r.grade)}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></button>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
   </section>`;
 }
 
@@ -1230,7 +1385,7 @@ function renderMain() {
   const evalCp = currentEvalWhiteCp();
   const evalLabel = formatEvalLabel(evalCp, currentEvalWhiteMate());
   const evalSource = state.analysis?.engine === 'stockfish.js-wasm' ? 'stockfish wasm' : t('match.evalNote');
-  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}<aside id="sidebar-drawer" class="sidebar ${state.drawerOpen ? 'open' : ''}"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="sidebar-tools"><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button><button type="button" class="drawer-close" data-action="close-drawer" aria-label="${t('drawer.close')}">×</button></div></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button type="button" class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button type="button" class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-stage">${renderEvalBar()}<div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker()}${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}<aside id="sidebar-drawer" class="sidebar ${state.drawerOpen ? 'open' : ''}"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="sidebar-tools"><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button><button type="button" class="drawer-close" data-action="close-drawer" aria-label="${t('drawer.close')}">×</button></div></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button type="button" class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button type="button" class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2><span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell ${isViewingHistory() ? 'viewing-history' : ''}"><div class="board-stage">${renderEvalBar()}<div class="chess-board">${boardMarkup()}</div></div></div>${isViewingHistory() ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : ''}<div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(getDisplayChess().fen().slice(0, 23))}…</span></div>${renderPromotionPicker()}${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock()}
 ${state.showSavedGames ? renderSavedGames() : ''}
 ${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${escapeHtml(formatCandidateScore(candidate))}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
@@ -1334,6 +1489,42 @@ app.addEventListener('click', (event) => {
     commitPlayerMove(from, to, promoteType, { evalBefore, thinkMs });
     return;
   }
+  const replayCmd = event.target.closest('[data-replay]')?.dataset.replay;
+  if (replayCmd) {
+    const cur = state.viewPly == null ? state.moves.length : state.viewPly;
+    if (replayCmd === 'first') setViewPly(0);
+    else if (replayCmd === 'prev') setViewPly(cur - 1);
+    else if (replayCmd === 'next') setViewPly(cur + 1);
+    else if (replayCmd === 'live') setViewPly(state.moves.length);
+    return;
+  }
+  const viewPlyAttr = event.target.closest('[data-view-ply]')?.dataset.viewPly;
+  if (viewPlyAttr != null) {
+    setViewPly(Number(viewPlyAttr));
+    return;
+  }
+  const renameId = event.target.closest('[data-character-rename]')?.dataset.characterRename;
+  if (renameId) {
+    state.renamingCharacterId = renameId;
+    state.confirmDeleteId = null;
+    render();
+    const input = app.querySelector('.character-rename-form input');
+    input?.focus();
+    input?.select();
+    return;
+  }
+  const askDeleteId = event.target.closest('[data-character-delete]')?.dataset.characterDelete;
+  if (askDeleteId) {
+    state.confirmDeleteId = askDeleteId;
+    state.renamingCharacterId = null;
+    render();
+    return;
+  }
+  const confirmDeleteId = event.target.closest('[data-character-confirm-delete]')?.dataset.characterConfirmDelete;
+  if (confirmDeleteId) {
+    deleteSavedCharacter(confirmDeleteId);
+    return;
+  }
   const langButton = event.target.closest('[data-lang]')?.dataset.lang;
   if (langButton) {
     if (langButton !== lang()) {
@@ -1400,6 +1591,16 @@ app.addEventListener('click', (event) => {
   if (action === 'toggle-drawer') { state.drawerOpen = !state.drawerOpen; render(); return; }
   if (action === 'close-drawer') { state.drawerOpen = false; render(); return; }
   if (action === 'cancel-promotion') { state.pendingPromotion = null; state.selectedSquare = null; render(); return; }
+  if (action === 'cancel-char-manage') { state.renamingCharacterId = null; state.confirmDeleteId = null; render(); return; }
+  if (action === 'set-side') {
+    const side = event.target.closest('[data-side]')?.dataset.side;
+    if (side && ['w', 'b', 'random'].includes(side)) {
+      state.sidePref = side;
+      writePref(PLAYER_SIDE_KEY, side);
+      resetGame();
+    }
+    return;
+  }
   if (action === 'flip-board') { state.flipped = !state.flipped; writePref(FLIP_KEY, state.flipped); render(); return; }
   if (action === 'toggle-color') { state.colorTheme = !state.colorTheme; writePref(COLOR_THEME_KEY, state.colorTheme); render(); return; }
   if (action === 'toggle-more') { state.showMoreActions = !state.showMoreActions; render(); return; }
@@ -1467,7 +1668,9 @@ app.addEventListener('click', (event) => {
   }
   if (action === 'export-pgn') {
     if (!state.moves.length) { state.repoStatus = t('status.pgnEmpty'); render(); return; }
-    const pgn = buildGamePgn(state.moves, { white: state.playerName, black: state.profile.name });
+    const white = state.playerSide === 'w' ? state.playerName : state.profile.name;
+    const black = state.playerSide === 'w' ? state.profile.name : state.playerName;
+    const pgn = buildGamePgn(state.moves, { white, black });
     downloadText(`${state.profile.id || 'chessracter'}-game.pgn`, `${pgn.trim()}\n`, 'application/x-chess-pgn');
     state.repoStatus = t('status.pgnExported');
     render();
@@ -1560,13 +1763,36 @@ window.addEventListener('keydown', (event) => {
   const tag = target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
   if (event.key === 'Escape') {
-    const changed = Boolean(state.selectedSquare) || Boolean(state.pendingPromotion) || state.showSavedGames || state.showMoreActions || state.drawerOpen;
+    const changed = Boolean(state.selectedSquare) || Boolean(state.pendingPromotion) || Boolean(state.renamingCharacterId) || Boolean(state.confirmDeleteId) || isViewingHistory() || state.showSavedGames || state.showMoreActions || state.drawerOpen;
     state.selectedSquare = null;
     state.pendingPromotion = null;
+    state.renamingCharacterId = null;
+    state.confirmDeleteId = null;
+    state.viewPly = null;
     state.showSavedGames = false;
     state.showMoreActions = false;
     state.drawerOpen = false;
     if (changed) render();
+    return;
+  }
+  if (event.key === 'ArrowLeft' && state.moves.length) {
+    event.preventDefault();
+    setViewPly((state.viewPly ?? state.moves.length) - 1);
+    return;
+  }
+  if (event.key === 'ArrowRight' && state.moves.length) {
+    event.preventDefault();
+    setViewPly((state.viewPly ?? state.moves.length) + 1);
+    return;
+  }
+  if (event.key === 'Home' && state.moves.length) {
+    event.preventDefault();
+    setViewPly(0);
+    return;
+  }
+  if (event.key === 'End' && isViewingHistory()) {
+    event.preventDefault();
+    setViewPly(state.moves.length);
     return;
   }
   const key = String(event.key || '').toLowerCase();
@@ -1578,6 +1804,13 @@ window.addEventListener('keydown', (event) => {
 });
 
 app.addEventListener('submit', (event) => {
+  const renameForm = event.target.closest('[data-rename-id]');
+  if (renameForm) {
+    event.preventDefault();
+    const form = new FormData(renameForm);
+    renameSavedCharacter(renameForm.dataset.renameId, form.get('name'));
+    return;
+  }
   if (event.target.id === 'cloud-form') {
     event.preventDefault();
     const form = new FormData(event.target);

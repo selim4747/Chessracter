@@ -99,3 +99,63 @@ test('mirrorFen swaps colors, castling rights and en passant squares accurately'
   const mirrored = mirrorFen('r3k2r/8/8/3pP3/8/8/8/R3K2R w Kq d6 0 1');
   assert.equal(mirrored, 'r3k2r/8/8/8/3Pp3/8/8/R3K2R b Qk d3');
 });
+
+test('botAdvantage, computeGameMood and findBookMove work when bot plays White', async () => {
+  const { botAdvantage, computeGameMood, findBookMove } = await import('../src/lib/bot.js');
+  const { analyzePgn } = await import('../src/lib/analyzer.js');
+
+  // White up a pawn -> botAdvantage(chess, 'w') === +1, botAdvantage(chess, 'b') === -1
+  const upPawn = new Chess();
+  upPawn.move('e4');
+  upPawn.move('d5');
+  upPawn.move('exd5');
+  assert.equal(botAdvantage(upPawn, 'w'), 1);
+  assert.equal(botAdvantage(upPawn, 'b'), -1);
+  assert.equal(computeGameMood({ chess: upPawn, profile: getDefaultCharacter('vera').profile, botColor: 'w' }), 'confident');
+
+  // Player's White PGN moves are un-mirrored when the bot plays White!
+  const selimWhitePgn = `[Event "W"]
+[White "Selim125"]
+[Black "Rival"]
+
+1. d4 d5 2. c3 Nf6 1-0`;
+  const profile = analyzePgn(selimWhitePgn, {}, { playerName: 'Selim125' });
+  const start = new Chess();
+  assert.equal(findBookMove(start, profile)?.san, 'd4');
+  start.move('d4');
+  start.move('d5');
+  assert.equal(findBookMove(start, profile)?.san, 'c3');
+});
+
+test('detectMoveEvents supports playing as Black (bot as White)', async () => {
+  const { detectMoveEvents } = await import('../src/lib/events.js');
+  const whiteFirst = { color: 'w', san: 'e4', flags: '' };
+  const botFirstEvents = detectMoveEvents({
+    move: whiteFirst,
+    moves: [whiteFirst],
+    playerColor: 'b'
+  });
+  assert.ok(botFirstEvents.some((e) => e.trigger === 'bot_first_move'));
+
+  // Player (Black) blunders -> White eval jumps from 0 to +400 (playerDelta = -400)
+  const blackBlunder = { color: 'b', san: 'Qh4', flags: '' };
+  const blunderEvents = detectMoveEvents({
+    move: blackBlunder,
+    moves: [whiteFirst, blackBlunder],
+    beforeEval: 0,
+    afterEval: 400,
+    playerColor: 'b'
+  });
+  assert.ok(blunderEvents.some((e) => e.trigger === 'blunder_opponent'));
+
+  // Bot (White) blunders -> White eval drops from 0 to -400 (playerDelta = +400)
+  const whiteBlunder = { color: 'w', san: 'g4', flags: '' };
+  const selfBlunderEvents = detectMoveEvents({
+    move: whiteBlunder,
+    moves: [whiteFirst, blackBlunder, whiteBlunder],
+    beforeEval: 0,
+    afterEval: -400,
+    playerColor: 'b'
+  });
+  assert.ok(selfBlunderEvents.some((e) => e.trigger === 'blunder_self'));
+});
