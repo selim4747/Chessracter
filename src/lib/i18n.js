@@ -347,7 +347,13 @@ const DICT = {
     'haptics.on': 'Titreşim açık',
     'haptics.off': 'Titreşim kapalı',
     'tts.on': 'Sesli oku açık',
-    'tts.off': 'Sesli oku kapalı'
+    'tts.off': 'Sesli oku kapalı',
+    'boardTheme.label': 'Tahta teması',
+    'boardTheme.carbon': 'Carbon',
+    'boardTheme.tournament': 'Turnuva Yeşili',
+    'boardTheme.wood': 'Klasik Ahşap',
+    'boardTheme.midnight': 'Gece Mavisi',
+    'captured.label': 'Alınan taşlar'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -694,7 +700,13 @@ const DICT = {
     'haptics.on': 'Haptics on',
     'haptics.off': 'Haptics off',
     'tts.on': 'Voice on',
-    'tts.off': 'Voice off'
+    'tts.off': 'Voice off',
+    'boardTheme.label': 'Board theme',
+    'boardTheme.carbon': 'Carbon',
+    'boardTheme.tournament': 'Tournament Green',
+    'boardTheme.wood': 'Classic Wood',
+    'boardTheme.midnight': 'Midnight Blue',
+    'captured.label': 'Captured pieces'
   }
 };
 

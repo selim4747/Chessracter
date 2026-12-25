@@ -1,4 +1,4 @@
-const CACHE = 'chessracter-v5';
+const CACHE = 'chessracter-v6';
 const PRECACHE_ASSETS = /* __PRECACHE_ASSETS__ */ [];
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon.svg', '/stockfish.wasm.js', '/stockfish.wasm'];
 const PRECACHE = [...new Set([...APP_SHELL, ...(Array.isArray(PRECACHE_ASSETS) ? PRECACHE_ASSETS : [])])];
@@ -24,7 +24,6 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Pages: try the network first so updates arrive, then fall back to the cached shell.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -40,7 +39,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static files (hashed JS/CSS, icons, WASM): serve from cache, then fill the cache online.
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
