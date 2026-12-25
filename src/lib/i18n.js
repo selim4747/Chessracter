@@ -250,8 +250,8 @@ const DICT = {
     'shortcut.flip': 'Kısayol: F',
     'shortcut.newGame': 'Kısayol: N',
     'shortcut.sound': 'Kısayol: M',
-    'clock.enable': 'Saatı aç',
-    'clock.disable': 'Saatı kapat',
+    'clock.enable': 'Saati aç',
+    'clock.disable': 'Saati kapat',
     'clock.white': 'Beyaz',
     'clock.black': 'Siyah',
     'clock.whiteTimeout': 'Beyazın süresi bitti',
@@ -297,7 +297,16 @@ const DICT = {
     'cloud.emailUnconfirmed': 'Önce e-postanı onayla.',
     'cloud.weakPassword': 'Şifre en az 6 karakter olmalı.',
     'cloud.network': 'Bulut sunucusuna bağlanılamadı.',
-    'cloud.error': 'Bulut hatası: {message}'
+    'cloud.error': 'Bulut hatası: {message}',
+    'drawer.open': 'Karakterler',
+    'drawer.close': 'Menüyü kapat',
+    'promotion.title': 'Terfi taşı seç',
+    'promotion.cancel': 'İptal',
+    'eval.bar': 'Pozisyon değerlendirmesi',
+    'piece.q': 'Vezir',
+    'piece.r': 'Kale',
+    'piece.b': 'Fil',
+    'piece.n': 'At'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -594,7 +603,16 @@ const DICT = {
     'cloud.emailUnconfirmed': 'Confirm your email first.',
     'cloud.weakPassword': 'Password must be at least 6 characters.',
     'cloud.network': 'Could not reach the cloud server.',
-    'cloud.error': 'Cloud error: {message}'
+    'cloud.error': 'Cloud error: {message}',
+    'drawer.open': 'Characters',
+    'drawer.close': 'Close menu',
+    'promotion.title': 'Promote pawn to',
+    'promotion.cancel': 'Cancel',
+    'eval.bar': 'Position evaluation',
+    'piece.q': 'Queen',
+    'piece.r': 'Rook',
+    'piece.b': 'Bishop',
+    'piece.n': 'Knight'
   }
 };
 

@@ -12,6 +12,7 @@ import { getLanguage, initLanguage, setLanguage, t } from './lib/i18n.js';
 import { loadCharacterPackage } from './lib/repository.js';
 import { SAMPLE_PGN, buildGamePgn, parsePgnCollection, formatPgnSummary } from './lib/pgn.js';
 import { lookupOpening } from './lib/openings.js';
+import { pieceSvg } from './lib/pieces.js';
 import { createCloud, mergeHistory } from './lib/cloud.js';
 import { playSound, soundForGameOver, soundForMove } from './lib/sound.js';
 import { ACTIVE_CHARACTER_KEY, MAX_SAVED_CHARACTERS, SAVED_CHARACTERS_KEY, createBundle, mergeSavedCharacters, normalizePack, parseBundle } from './lib/storage.js';
@@ -43,10 +44,6 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.getRegistrations?.().then((list) => list.forEach((registration) => registration.unregister())).catch(() => {});
   }
 }
-const PIECES = {
-  w: { p: '♙', n: '♘', b: '♗', r: '♖', q: '♕', k: '♔' },
-  b: { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' }
-};
 
 const PGN_PLAYER_KEY = 'chessracter:pgn-player';
 const SCORES_KEY = 'chessracter:scores';
@@ -88,6 +85,7 @@ const state = {
   profile: getDefaultCharacter('vera').profile,
   chess: new Chess(),
   selectedSquare: null,
+  pendingPromotion: null,
   lastMove: null,
   moves: [],
   chat: [],
@@ -123,10 +121,11 @@ const state = {
   cloudError: '',
   cloudNote: '',
   showSavedGames: false,
+  drawerOpen: false,
   lastSpokenPly: -1,
   lastPlayerMoveAt: null,
   flipped: readPref(FLIP_KEY, false) === true,
-  colorTheme: readPref(COLOR_THEME_KEY, false) === true,
+  colorTheme: readPref(COLOR_THEME_KEY, true) !== false,
   showMoreActions: false,
   updateReady: false,
   bubble: null
@@ -206,6 +205,8 @@ function activatePack(pack, { reset = true, keepGame = false } = {}) {
   state.profile = pack.profile;
   state.selectedId = pack.profile.id;
   state.previewDialogue = null;
+  state.pendingPromotion = null;
+  state.drawerOpen = false;
   state.dialogueManager = createDialogueManager(pack.dialogues);
   clearTraits();
   try { localStorage.setItem(ACTIVE_CHARACTER_KEY, state.selectedId); } catch { /* private mode */ }
@@ -290,6 +291,7 @@ function handleTimeout(side) {
   stopClock();
   if (state.chess.isGameOver() || state.clock.timeoutWinner) return;
   state.clock.timeoutWinner = side === 'w' ? 'b' : 'w';
+  state.pendingPromotion = null;
   state.gameOverRecorded = true;
   recordGameResultTimeout(side);
   sound('gameover');
@@ -348,6 +350,29 @@ function titleCase(value = '') { return value.replaceAll('_', ' ').replace(/\b\w
 function moveNumber() { return Math.ceil(state.moves.length / 2); }
 function pieceName(piece) { return piece ? `${piece.color === 'w' ? (lang() === 'en' ? 'White' : 'Beyaz') : (lang() === 'en' ? 'Black' : 'Siyah')} ${piece.type.toUpperCase()}` : ''; }
 
+function currentEvalWhiteCp() {
+  if (state.chess.isCheckmate()) {
+    return state.chess.turn() === 'w' ? -10000 : 10000;
+  }
+  if (state.chess.isDraw() || state.chess.isStalemate()) return 0;
+  if (state.analysis?.engine === 'stockfish.js-wasm' && typeof state.analysis.evalCp === 'number') {
+    return state.chess.turn() === 'w' ? state.analysis.evalCp : -state.analysis.evalCp;
+  }
+  return staticEvalWhite(state.chess);
+}
+
+function evalWhitePercent(cp) {
+  if (cp >= 9000) return 100;
+  if (cp <= -9000) return 0;
+  return Math.max(4, Math.min(96, Math.round(50 + 46 * Math.tanh(cp / 450))));
+}
+
+function formatEvalLabel(cp) {
+  if (cp >= 9000) return '+M';
+  if (cp <= -9000) return '-M';
+  return `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(2)}`;
+}
+
 function currentOpening() {
   const played = state.moves.map((move) => move.san).slice(0, 10);
   const known = state.profile.openingFingerprint?.find((entry) => {
@@ -359,7 +384,7 @@ function currentOpening() {
 }
 
 function baseContext(extra = {}) {
-  const evalCp = state.analysis?.evalCp || 0;
+  const evalCp = currentEvalWhiteCp();
   return {
     player: state.playerName,
     opponent: state.profile.name,
@@ -367,7 +392,7 @@ function baseContext(extra = {}) {
     move_number: moveNumber(),
     moveNumber: moveNumber(),
     last_move: state.lastMove?.san || '—',
-    eval_diff: `${evalCp >= 0 ? '+' : ''}${(evalCp / 100).toFixed(2)}`,
+    eval_diff: formatEvalLabel(evalCp),
     evalDiff: evalCp,
     moveHistorySan: state.moves.map((playedMove) => playedMove.san),
     lang: lang(),
@@ -434,6 +459,7 @@ function pushCoach(graded, move) {
 function resetGame({ speak = true } = {}) {
   state.chess = new Chess();
   state.selectedSquare = null;
+  state.pendingPromotion = null;
   state.lastMove = null;
   state.moves = [];
   state.analysis = analyzePosition(state.chess);
@@ -467,6 +493,7 @@ function undoMove() {
     state.chess.undo();
   }
   state.selectedSquare = null;
+  state.pendingPromotion = null;
   state.hint = null;
   state.moves = state.chess.history({ verbose: true });
   state.lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
@@ -551,6 +578,7 @@ function loadGame(id) {
   }
   if (loadFailed) state.repoStatus = t('status.uploadFailed');
   state.selectedSquare = null;
+  state.pendingPromotion = null;
   state.hint = null;
   state.moves = state.chess.history({ verbose: true });
   state.lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
@@ -748,8 +776,25 @@ function scheduleBotMove() {
   }, 400);
 }
 
+function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkMs = null } = {}) {
+  try {
+    const before = evalBefore == null ? staticEvalWhite(state.chess) : evalBefore;
+    const now = Date.now();
+    const move = state.chess.move({ from, to, promotion });
+    state.lastPlayerMoveAt = now;
+    state.selectedSquare = null;
+    state.pendingPromotion = null;
+    state.hint = null;
+    afterMove(move, { evalBefore: before, thinkMs });
+  } catch {
+    state.selectedSquare = null;
+    state.pendingPromotion = null;
+    render();
+  }
+}
+
 function tryMove(square) {
-  if (state.botThinking || state.chess.turn() !== 'w' || state.clock.timeoutWinner) return;
+  if (state.botThinking || state.chess.turn() !== 'w' || state.clock.timeoutWinner || state.pendingPromotion) return;
   const piece = state.chess.get(square);
   if (!state.selectedSquare) {
     if (piece?.color === state.chess.turn()) state.selectedSquare = square;
@@ -761,19 +806,22 @@ function tryMove(square) {
     render();
     return;
   }
-  try {
-    const evalBefore = staticEvalWhite(state.chess);
-    const now = Date.now();
-    const thinkMs = state.lastPlayerMoveAt == null ? null : now - state.lastPlayerMoveAt;
-    const move = state.chess.move({ from: state.selectedSquare, to: square, promotion: 'q' });
-    state.lastPlayerMoveAt = now;
-    state.selectedSquare = null;
-    state.hint = null;
-    afterMove(move, { evalBefore, thinkMs });
-  } catch {
+  const legalFromSelected = state.chess.moves({ square: state.selectedSquare, verbose: true });
+  const matching = legalFromSelected.filter((m) => m.to === square);
+  if (!matching.length) {
     state.selectedSquare = null;
     render();
+    return;
   }
+  const evalBefore = staticEvalWhite(state.chess);
+  const now = Date.now();
+  const thinkMs = state.lastPlayerMoveAt == null ? null : now - state.lastPlayerMoveAt;
+  if (matching.some((m) => m.promotion)) {
+    state.pendingPromotion = { from: state.selectedSquare, to: square, evalBefore, thinkMs };
+    render();
+    return;
+  }
+  commitPlayerMove(state.selectedSquare, square, 'q', { evalBefore, thinkMs });
 }
 
 function legalTargets() {
@@ -787,6 +835,8 @@ function boardMarkup() {
   const hintFrom = state.hint?.from;
   const hintTo = state.hint?.to;
   const flipped = Boolean(state.flipped);
+  const inCheck = state.chess.inCheck();
+  const turn = state.chess.turn();
   const cells = [];
   for (let visualRow = 0; visualRow < 8; visualRow++) {
     for (let visualCol = 0; visualCol < 8; visualCol++) {
@@ -799,11 +849,27 @@ function boardMarkup() {
       const last = state.lastMove && [state.lastMove.from, state.lastMove.to].includes(square);
       const isLegal = legal.has(square);
       const isHint = square === hintFrom || square === hintTo;
-      const glyph = piece ? PIECES[piece.color][piece.type] : '';
-      cells.push(`<button class="board-square ${dark ? 'dark' : 'light'} ${selected ? 'selected' : ''} ${last ? 'last' : ''} ${isLegal ? 'legal' : ''} ${isHint ? 'hint' : ''}" data-square="${square}" aria-label="${square} ${pieceName(piece)}"><span class="coord rank">${visualCol === 0 ? 8 - rowIndex : ''}</span><span class="piece ${piece?.color === 'w' ? 'white-piece' : 'black-piece'}">${glyph}</span><span class="coord file">${visualRow === 7 ? String.fromCharCode(97 + colIndex) : ''}</span></button>`);
+      const isKingInCheck = Boolean(inCheck && piece?.type === 'k' && piece.color === turn);
+      const rankCoord = visualCol === 0 ? `<span class="coord rank">${8 - rowIndex}</span>` : '';
+      const fileCoord = visualRow === 7 ? `<span class="coord file">${String.fromCharCode(97 + colIndex)}</span>` : '';
+      const pieceHtml = piece ? `<span class="piece ${piece.color === 'w' ? 'white-piece' : 'black-piece'}">${pieceSvg(piece.color, piece.type)}</span>` : '';
+      cells.push(`<button type="button" class="board-square ${dark ? 'dark' : 'light'} ${piece ? 'has-piece' : ''} ${selected ? 'selected' : ''} ${last ? 'last' : ''} ${isLegal ? 'legal' : ''} ${isHint ? 'hint' : ''} ${isKingInCheck ? 'in-check' : ''}" data-square="${square}" aria-label="${square} ${pieceName(piece)}">${rankCoord}${pieceHtml}${fileCoord}</button>`);
     }
   }
   return cells.join('');
+}
+
+function renderEvalBar() {
+  const cp = currentEvalWhiteCp();
+  const whitePct = evalWhitePercent(cp);
+  const label = formatEvalLabel(cp);
+  return `<div class="eval-bar ${state.flipped ? 'flipped' : ''}" role="img" aria-label="${t('eval.bar')}: ${label}" title="${label}"><span class="eval-bar-fill" style="height:${whitePct}%"></span><i class="eval-bar-mid"></i></div>`;
+}
+
+function renderPromotionPicker() {
+  if (!state.pendingPromotion) return '';
+  const options = ['q', 'r', 'b', 'n'];
+  return `<div class="promotion-overlay" role="dialog" aria-modal="true" aria-label="${t('promotion.title')}"><div class="promotion-card"><div class="eyebrow">${t('promotion.title')}</div><div class="promotion-choices">${options.map((type) => `<button type="button" class="promotion-choice" data-promote="${type}" aria-label="${t(`piece.${type}`)}">${pieceSvg('w', type)}<span>${t(`piece.${type}`)}</span></button>`).join('')}</div><button type="button" class="ghost-button" data-action="cancel-promotion">${t('promotion.cancel')}</button></div></div>`;
 }
 
 function renderCharacterCard(profile, saved = false) {
@@ -811,7 +877,7 @@ function renderCharacterCard(profile, saved = false) {
   const code = saved ? 'ANALYSIS' : profile.id === 'vera' ? 'VORTEX / 01' : profile.id === 'selim' ? 'SELIM / 03' : 'QUIETUS / 02';
   const sharpness = profile.stats?.tacticalSharpness || 0;
   const tactLabel = lang() === 'en' ? 'tact.' : 'taktik';
-  return `<button class="character-card ${profile.id === state.selectedId ? 'active' : ''}" data-character="${escapeHtml(profile.id)}" style="--accent:${escapeHtml(profile.accent || '#a8a8a8')}">
+  return `<button type="button" class="character-card ${profile.id === state.selectedId ? 'active' : ''}" data-character="${escapeHtml(profile.id)}" style="--accent:${escapeHtml(profile.accent || '#a8a8a8')}">
     <div class="character-card-top"><span class="status-dot"></span><span class="mono tiny">${mode}</span><span class="more">···</span></div>
     <div class="character-name">${escapeHtml(profile.name)}</div>
     <div class="character-title">${escapeHtml(localizedField(profile, 'title'))}</div>
@@ -840,7 +906,7 @@ function renderDNA() {
   const profile = state.profile;
   const openings = (profile.openingFingerprint || []).slice(0, 4);
   return `<section class="inspector-card dna-card">
-    <div class="card-heading"><div><span class="eyebrow">${t('dna.eyebrow')}</span><h2>${t('dna.title')}</h2></div><div class="dna-actions"><span class="live-chip"><i></i> ${t('dna.local')}</span>${findSavedCharacter(profile.id) ? `<button class="ghost-button" data-action="export-saved">${t('dna.export')}</button>` : ''}</div></div>
+    <div class="card-heading"><div><span class="eyebrow">${t('dna.eyebrow')}</span><h2>${t('dna.title')}</h2></div><div class="dna-actions"><span class="live-chip"><i></i> ${t('dna.local')}</span>${findSavedCharacter(profile.id) ? `<button type="button" class="ghost-button" data-action="export-saved">${t('dna.export')}</button>` : ''}</div></div>
     <div class="dna-hero"><div class="dna-ring" style="--value:${Math.round((profile.stats?.tacticalSharpness || 0) * 100)}%"><div><strong>${pct(profile.stats?.tacticalSharpness)}</strong><span>${t('dna.tactics')}</span></div></div><div><h3>${escapeHtml(profile.name)}</h3><p>${escapeHtml(localizedField(profile, 'tagline'))}</p><span class="source-line">${escapeHtml(profile.source || 'local:pgn-analysis')}</span><span class="style-line">${t('dna.style')}: ${escapeHtml(t(`style.${playstyleLabel(profile.stats)}`))}</span></div></div>
     <div class="personality-row"><span class="studio-label">${t('dna.personality')}</span><div class="trait-list">${renderTraits()}</div></div>
     <div class="stats-list">${renderStats(profile)}</div>
@@ -886,8 +952,8 @@ function renderDialogueStudio() {
   const previewPersonality = current?.personality ? `<span class="trait-chip small">${escapeHtml(personalityLabel(current.personality))}</span>` : '';
   const preview = current ? `<div class="preview-bubble ${moodClass(current.mood)}"><div class="bubble-meta"><span>${escapeHtml(moodLabel(current.mood) || 'focused')}</span><span>${escapeHtml(current.previewLabel || t('studio.previewTag'))}</span></div><p>${escapeHtml(current.rendered || current.text)}</p>${previewPersonality ? `<div class="bubble-foot">${previewPersonality}</div>` : ''}</div>` : `<div class="empty-preview"><span class="quote-mark">“</span><p>${t('studio.empty')}</p></div>`;
   const moods = ['focused', 'confident', 'cocky', 'sarcastic', 'panicked', 'tilted'];
-  return `<section class="inspector-card studio-card"><div class="card-heading"><div><span class="eyebrow">${t('studio.eyebrow')}</span><h2>${t('studio.title')}</h2></div><button class="ghost-button" data-action="export-dialogues">${t('studio.export')}</button></div>
-    <div class="studio-grid"><div class="preview-column"><div class="studio-label">${t('studio.preview')}</div>${preview}<div class="trigger-grid">${['tactical_hit', 'first_capture', 'castle', 'promotion', 'opening_recognized', 'blunder_opponent', 'critical_position', 'idle_banter'].map((trigger) => `<button class="trigger-button" data-preview-trigger="${trigger}">${escapeHtml(triggerLabel(trigger))}</button>`).join('')}</div><div class="studio-help"><b>${t('studio.howTitle')}</b><span>${t('studio.howBody')}</span></div><div class="studio-label lines-label">${t('studio.linesTitle')} <small>${state.activePack.dialogues.filter((item) => item.id?.startsWith('custom-')).length}</small></div><div class="dialogue-list">${renderDialogueList()}</div></div>
+  return `<section class="inspector-card studio-card"><div class="card-heading"><div><span class="eyebrow">${t('studio.eyebrow')}</span><h2>${t('studio.title')}</h2></div><button type="button" class="ghost-button" data-action="export-dialogues">${t('studio.export')}</button></div>
+    <div class="studio-grid"><div class="preview-column"><div class="studio-label">${t('studio.preview')}</div>${preview}<div class="trigger-grid">${['tactical_hit', 'first_capture', 'castle', 'promotion', 'opening_recognized', 'blunder_opponent', 'critical_position', 'idle_banter'].map((trigger) => `<button type="button" class="trigger-button" data-preview-trigger="${trigger}">${escapeHtml(triggerLabel(trigger))}</button>`).join('')}</div><div class="studio-help"><b>${t('studio.howTitle')}</b><span>${t('studio.howBody')}</span></div><div class="studio-label lines-label">${t('studio.linesTitle')} <small>${state.activePack.dialogues.filter((item) => item.id?.startsWith('custom-')).length}</small></div><div class="dialogue-list">${renderDialogueList()}</div></div>
     <form class="dialogue-form" id="dialogue-form"><div class="studio-label">${t('studio.addTitle')}</div><div class="dialogue-templates"><span>${t('studio.quickStart')}</span><button type="button" class="trigger-button" data-dialogue-template="move">${t('tpl.move')}</button><button type="button" class="trigger-button" data-dialogue-template="plan">${t('tpl.plan')}</button><button type="button" class="trigger-button" data-dialogue-template="san">${t('tpl.san')}</button></div><label>${t('form.trigger')}<small>${t('form.triggerHint')}</small><input name="trigger" list="trigger-options" placeholder="${t('form.triggerPlaceholder')}" value="tactical_hit"/><datalist id="trigger-options">${TRIGGERS.map((trigger) => `<option value="${trigger}">${escapeHtml(triggerLabel(trigger))}</option>`).join('')}</datalist></label><label>${t('form.triggerEn')}<small>${t('form.triggerEnHint')}</small><input name="triggerEn" placeholder="${t('form.triggerEnPlaceholder')}" /></label><label>${t('form.opening')}<small>${t('form.openingHint')}</small><input name="opening" placeholder="${t('form.openingPlaceholder')}" /></label><label>${t('form.planned')}<small>${t('form.plannedHint')}</small><input name="plannedMoves" placeholder="${t('form.plannedPlaceholder')}" /></label><label>${t('form.san')}<small>${t('form.sanHint')}</small><input name="lastMoveSan" placeholder="${t('form.sanPlaceholder')}" /></label><div class="form-inline"><label>${t('form.mood')}<select name="mood">${moods.map((mood) => `<option value="${mood}">${escapeHtml(moodLabel(mood))}</option>`).join('')}</select></label><label>${t('form.sequence')}<select name="sequenceStep"><option value="">${t('form.sequenceNormal')}</option><option value="1">${t('form.sequenceStep', { n: 1 })}</option><option value="2">${t('form.sequenceStep', { n: 2 })}</option><option value="3">${t('form.sequenceStep', { n: 3 })}</option></select></label></div><label>${t('form.personality')}<small>${t('form.personalityHint')}</small><select name="personality"><option value="">${t('form.personalityAuto')}</option>${renderPersonalityOptions()}</select></label><label>${t('form.text')}<textarea name="text" rows="4" placeholder="${t('form.textPlaceholder')}"></textarea></label><label>${t('form.textEn')}<small>${t('form.textEnHint')}</small><textarea name="textEn" rows="2" placeholder="${t('form.textEnPlaceholder')}"></textarea></label><div class="form-foot"><span>${t('form.foot')}</span><button class="primary-button" type="submit">${t('form.submit')}</button></div></form></div>
     <div class="dialogue-count"><span>${t('studio.countLines', { count: state.activePack.dialogues.length })}</span><span>${t('studio.countCooldown')}</span><span>${t('studio.countSaved')}</span></div></section>`;
 }
@@ -922,17 +988,17 @@ function formatMs(ms) {
 
 function renderClock() {
   if (!state.clock.enabled) {
-    return `<div class="clock-bar"><button class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.enable')}</button>
+    return `<div class="clock-bar"><button type="button" class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.enable')}</button>
       <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
-      <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
+      <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button type="button" class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
     </div>`;
   }
   const timeout = state.clock.timeoutWinner ? (state.clock.timeoutWinner === 'b' ? t('clock.whiteTimeout') : t('clock.blackTimeout')) : '';
-  return `<div class="clock-bar"><button class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.disable')}</button>
+  return `<div class="clock-bar"><button type="button" class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.disable')}</button>
     <span class="clock-time ${state.clock.runningSide === 'w' ? 'active' : ''}" data-clock-side="w">${t('clock.white')}: ${formatMs(state.clock.whiteMs)}</span>
     <span class="clock-time ${state.clock.runningSide === 'b' ? 'active' : ''}" data-clock-side="b">${t('clock.black')}: ${formatMs(state.clock.blackMs)}</span>
     <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
-    <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
+    <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button type="button" class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
     ${timeout ? `<span class="clock-timeout">${timeout}</span>` : ''}
   </div>`;
 }
@@ -946,7 +1012,7 @@ function renderGameOver() {
   else result = state.chess.turn() === 'w' ? t('gameover.blackWins') : t('gameover.whiteWins');
   const scores = readScores();
   const s = scores[state.profile.id] || { w: 0, l: 0, d: 0 };
-  return `<div class="gameover-overlay"><div class="gameover-card"><h3>${result}</h3><p>${escapeHtml(state.profile.name)}</p><div class="scoreboard"><span>${t('scoreboard.w')}: ${s.w}</span><span>${t('scoreboard.l')}: ${s.l}</span><span>${t('scoreboard.d')}: ${s.d}</span></div><div class="gameover-actions"><button class="primary-button" data-action="reset">${t('action.newGame')}</button><button class="ghost-button" data-action="save-game">${t('action.saveGame')}</button></div></div></div>`;
+  return `<div class="gameover-overlay"><div class="gameover-card"><h3>${result}</h3><p>${escapeHtml(state.profile.name)}</p><div class="scoreboard"><span>${t('scoreboard.w')}: ${s.w}</span><span>${t('scoreboard.l')}: ${s.l}</span><span>${t('scoreboard.d')}: ${s.d}</span></div><div class="gameover-actions"><button type="button" class="primary-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button></div></div></div>`;
 }
 
 function formatGameDate(value) {
@@ -960,12 +1026,12 @@ function formatGameDate(value) {
 }
 
 function renderSavedGames() {
-  if (!state.savedGames.length) return `<div class="saved-games"><p>${t('savedGames.empty')}</p><button class="ghost-button" data-action="toggle-saved">${t('action.close')}</button></div>`;
-  return `<div class="saved-games"><div class="saved-games-head"><span>${t('savedGames.title')}</span><button class="ghost-button" data-action="toggle-saved">${t('action.close')}</button></div>${state.savedGames.map((g) => {
+  if (!state.savedGames.length) return `<div class="saved-games"><p>${t('savedGames.empty')}</p><button type="button" class="ghost-button" data-action="toggle-saved">${t('action.close')}</button></div>`;
+  return `<div class="saved-games"><div class="saved-games-head"><span>${t('savedGames.title')}</span><button type="button" class="ghost-button" data-action="toggle-saved">${t('action.close')}</button></div>${state.savedGames.map((g) => {
     const result = g.result === '*' ? t('savedGames.ongoing') : g.result;
     const character = g.characterName ? ` · ${escapeHtml(g.characterName)}` : '';
     const id = escapeHtml(g.id || '');
-    return `<div class="saved-game-row"><span class="saved-game-name">${escapeHtml(g.white)} vs ${escapeHtml(g.black)}</span><span class="saved-game-meta mono tiny">${escapeHtml(result)}${character} · ${escapeHtml(formatGameDate(g.date))}</span><button class="ghost-button" data-action="load-game" data-game-id="${id}">${t('savedGames.load')}</button><button class="ghost-button" data-action="delete-game" data-game-id="${id}">${t('savedGames.delete')}</button></div>`;
+    return `<div class="saved-game-row"><span class="saved-game-name">${escapeHtml(g.white)} vs ${escapeHtml(g.black)}</span><span class="saved-game-meta mono tiny">${escapeHtml(result)}${character} · ${escapeHtml(formatGameDate(g.date))}</span><button type="button" class="ghost-button" data-action="load-game" data-game-id="${id}">${t('savedGames.load')}</button><button type="button" class="ghost-button" data-action="delete-game" data-game-id="${id}">${t('savedGames.delete')}</button></div>`;
   }).join('')}</div>`;
 }
 
@@ -979,7 +1045,6 @@ function renderAnalysis() {
   const chess = new Chess();
   const rows = [];
   const history = state.moves.slice();
-  // Start position eval
   let evalBefore = staticEvalWhite(chess);
   for (let i = 0; i < history.length; i++) {
     const move = history[i];
@@ -1001,7 +1066,7 @@ function renderAnalysis() {
   }
   const gradeColor = (g) => g === 'blunder' ? 'var(--red)' : g === 'mistake' ? 'var(--red)' : g === 'inaccuracy' ? 'var(--amber)' : g === 'best' ? 'var(--green)' : 'var(--soft)';
   return `<section class="inspector-card"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div></div>
-    <div class="move-list">${rows.length ? rows.map((r) => `<div class="move-row"><span>${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '' : '...'}</span><b style="color:${gradeColor(r.grade)}">${r.san}</b><span class="mono tiny">${r.grade}</span><span class="mono tiny">${t('analysis.best')}: ${r.bestMove}</span></div>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
+    <div class="move-list analysis-list">${rows.length ? rows.map((r) => `<div class="analysis-row"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(r.grade)}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></div>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
   </section>`;
 }
 
@@ -1011,7 +1076,7 @@ function renderCloudPanel() {
   }
   const notes = `${state.cloudNote ? `<p class="cloud-note">${escapeHtml(state.cloudNote)}</p>` : ''}${state.cloudError ? `<p class="cloud-note error">${escapeHtml(state.cloudError)}</p>` : ''}`;
   if (state.cloudUser) {
-    return `<div class="cloud-card"><b class="cloud-user">${escapeHtml(state.cloudUser.email || state.cloudUser.id)}</b><div class="cloud-actions"><button class="ghost-button" data-action="cloud-sync" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.sync')}</button><button class="ghost-button" data-action="cloud-signout" ${state.cloudBusy ? 'disabled' : ''}>${t('cloud.signOut')}</button></div>${notes}</div>`;
+    return `<div class="cloud-card"><b class="cloud-user">${escapeHtml(state.cloudUser.email || state.cloudUser.id)}</b><div class="cloud-actions"><button type="button" class="ghost-button" data-action="cloud-sync" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.sync')}</button><button type="button" class="ghost-button" data-action="cloud-signout" ${state.cloudBusy ? 'disabled' : ''}>${t('cloud.signOut')}</button></div>${notes}</div>`;
   }
   return `<div class="cloud-card"><form id="cloud-form" class="cloud-form"><input name="email" type="email" autocomplete="email" placeholder="${t('cloud.email')}" value="${escapeHtml(state.cloudEmail)}"/><input name="password" type="password" autocomplete="current-password" placeholder="${t('cloud.password')}"/><div class="cloud-actions"><button class="ghost-button" type="submit" name="cloudAction" value="signin" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.signIn')}</button><button class="primary-button" type="submit" name="cloudAction" value="signup" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? t('cloud.working') : t('cloud.signUp')}</button></div></form>${notes}</div>`;
 }
@@ -1020,15 +1085,19 @@ function renderMain() {
   const profile = state.profile;
   const savedCount = readSavedCharacters().length;
   const openLabel = state.opening === 'Opening not locked' ? t('match.openingScan') : state.opening === 'Unclassified opening' ? t('match.unclassified') : escapeHtml(state.opening.toUpperCase());
-  return `<div class="workspace"><aside class="sidebar"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div><div class="top-actions"><span class="engine-status"><i></i> ${t('engine.ready')}</span><button class="ghost-button" data-action="reset">${t('action.newGame')}</button><button class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${state.analysis ? `${state.analysis.evalCp >= 0 ? '+' : ''}${(state.analysis.evalCp / 100).toFixed(2)}` : '+0.00'}</strong><span class="eval-label">${t('match.evalNote')}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-top-labels"><span></span>${(state.flipped ? ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'] : ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']).map((file) => `<span>${file}</span>`).join('')}</div><div class="board-body"><div class="board-ranks">${(state.flipped ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1]).map((rank) => `<span>${rank}</span>`).join('')}</div><div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button class="action-button" data-action="analyze"><span>◌</span> ${t('action.analyze')}</button><button class="action-button" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button class="action-button subtle" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  const evalCp = currentEvalWhiteCp();
+  const evalLabel = formatEvalLabel(evalCp);
+  const evalSource = state.analysis?.engine === 'stockfish.js-wasm' ? 'stockfish wasm' : t('match.evalNote');
+  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}<aside id="sidebar-drawer" class="sidebar ${state.drawerOpen ? 'open' : ''}"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="sidebar-tools"><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button><button type="button" class="drawer-close" data-action="close-drawer" aria-label="${t('drawer.close')}">×</button></div></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button type="button" class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button type="button" class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${t('engine.ready')}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-stage">${renderEvalBar()}<div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker()}${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock()}
 ${state.showSavedGames ? renderSavedGames() : ''}
-${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${candidate.score.toFixed(2)}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
+${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${candidate.score.toFixed(2)}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
 }
 
 function render() {
   document.documentElement.lang = lang();
-  document.documentElement.classList.toggle('color-theme', Boolean(state.colorTheme));
+  document.documentElement.classList.toggle('mono-theme', !state.colorTheme);
+  document.body.classList.toggle('drawer-open', Boolean(state.drawerOpen));
   document.title = t('app.title');
   app.innerHTML = renderMain();
 }
@@ -1117,6 +1186,12 @@ function handleCharacterImport(file) {
 }
 
 app.addEventListener('click', (event) => {
+  const promoteType = event.target.closest('[data-promote]')?.dataset.promote;
+  if (promoteType && state.pendingPromotion) {
+    const { from, to, evalBefore, thinkMs } = state.pendingPromotion;
+    commitPlayerMove(from, to, promoteType, { evalBefore, thinkMs });
+    return;
+  }
   const langButton = event.target.closest('[data-lang]')?.dataset.lang;
   if (langButton) {
     if (langButton !== lang()) {
@@ -1160,8 +1235,14 @@ app.addEventListener('click', (event) => {
   if (character && character !== state.selectedId) {
     state.selectedId = character;
     state.previewDialogue = null;
+    state.drawerOpen = false;
     const keepGame = state.moves.length > 0 && !state.chess.isGameOver() && !state.clock.timeoutWinner;
     hydrateCharacter(character, { keepGame });
+    return;
+  }
+  if (character && character === state.selectedId && state.drawerOpen) {
+    state.drawerOpen = false;
+    render();
     return;
   }
   const tab = event.target.closest('[data-tab]')?.dataset.tab;
@@ -1174,6 +1255,9 @@ app.addEventListener('click', (event) => {
     return;
   }
   const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action === 'toggle-drawer') { state.drawerOpen = !state.drawerOpen; render(); return; }
+  if (action === 'close-drawer') { state.drawerOpen = false; render(); return; }
+  if (action === 'cancel-promotion') { state.pendingPromotion = null; state.selectedSquare = null; render(); return; }
   if (action === 'flip-board') { state.flipped = !state.flipped; writePref(FLIP_KEY, state.flipped); render(); return; }
   if (action === 'toggle-color') { state.colorTheme = !state.colorTheme; writePref(COLOR_THEME_KEY, state.colorTheme); render(); return; }
   if (action === 'toggle-more') { state.showMoreActions = !state.showMoreActions; render(); return; }
@@ -1334,10 +1418,12 @@ window.addEventListener('keydown', (event) => {
   const tag = target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
   if (event.key === 'Escape') {
-    const changed = Boolean(state.selectedSquare) || state.showSavedGames || state.showMoreActions;
+    const changed = Boolean(state.selectedSquare) || Boolean(state.pendingPromotion) || state.showSavedGames || state.showMoreActions || state.drawerOpen;
     state.selectedSquare = null;
+    state.pendingPromotion = null;
     state.showSavedGames = false;
     state.showMoreActions = false;
+    state.drawerOpen = false;
     if (changed) render();
     return;
   }
