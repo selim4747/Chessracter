@@ -63,8 +63,8 @@ const selimProfile = {
   },
   "title": "f6 imzalı gelişmiş taktisyen",
   "titleEn": "Evolved f6 signature tactician",
-  "tagline": "76 maçtan evrilmiş DNA: Beyazda d4-c3-Nf3 piramidi, Siyahta f6 imzası ve keskin at baskınları.",
-  "taglineEn": "DNA evolved from 76 games: d4-c3-Nf3 pyramid as White, f6 signature and sharp knight raids as Black.",
+  "tagline": "76 maçlık evrim: d4-c3-Nf3, f6 imzası, at baskınları ve çoklu stil repertuvarı.",
+  "taglineEn": "76-game evolution: d4-c3-Nf3, f6 signature, knight raids and multi-style repertoire.",
   "source": "bundled:local",
   "analyzedGames": 76,
   "analyzedPlies": 2034,
@@ -331,11 +331,65 @@ const selimProfile = {
       "count": 12
     },
     {
+      "key": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq -:e7-e5",
+      "ply": 2,
+      "from": "e7",
+      "to": "e5",
+      "move": "e4",
+      "promotion": "",
+      "count": 11
+    },
+    {
+      "key": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -:g8-f6",
+      "ply": 4,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf3",
+      "promotion": "",
+      "count": 11
+    },
+    {
+      "key": "rnbqkb1r/pppp1ppp/5n2/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR b KQkq -:f8-c5",
+      "ply": 6,
+      "from": "f8",
+      "to": "c5",
+      "move": "Bc4",
+      "promotion": "",
+      "count": 11
+    },
+    {
+      "key": "rnbqk2r/pppp1ppp/5n2/2b1p3/2B1P3/2N5/PPPP1PPP/R1BQK1NR b KQkq -:d7-d6",
+      "ply": 8,
+      "from": "d7",
+      "to": "d6",
+      "move": "d3",
+      "promotion": "",
+      "count": 11
+    },
+    {
       "key": "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -:d7-d5",
       "ply": 2,
       "from": "d7",
       "to": "d5",
       "move": "d5",
+      "promotion": "",
+      "count": 10
+    },
+    {
+      "key": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -:d7-d5",
+      "ply": 2,
+      "from": "d7",
+      "to": "d5",
+      "move": "d5",
+      "promotion": "",
+      "count": 10
+    },
+    {
+      "key": "rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq -:g8-f6",
+      "ply": 4,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf6",
       "promotion": "",
       "count": 10
     },
@@ -349,6 +403,15 @@ const selimProfile = {
       "count": 10
     },
     {
+      "key": "rnbqkb1r/ppp1pppp/5n2/3P4/3P4/8/PPP2PPP/RNBQKBNR b KQkq -:c8-g4",
+      "ply": 6,
+      "from": "c8",
+      "to": "g4",
+      "move": "Bg4",
+      "promotion": "",
+      "count": 10
+    },
+    {
       "key": "rnbqkbnr/pp2pppp/2p5/3p4/2PP4/5N2/PP2PPPP/RNBQKB1R b KQkq -:g8-f6",
       "ply": 6,
       "from": "g8",
@@ -356,6 +419,78 @@ const selimProfile = {
       "move": "Nf6",
       "promotion": "",
       "count": 10
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b KQkq -:g8-f6",
+      "ply": 6,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf6",
+      "promotion": "",
+      "count": 10
+    },
+    {
+      "key": "rnbqkbnr/pppp1ppp/8/4p3/2P5/8/PP1PPPPP/RNBQKBNR b KQkq -:g8-f6",
+      "ply": 4,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf3",
+      "promotion": "",
+      "count": 9
+    },
+    {
+      "key": "rnbqkb1r/pppp1ppp/5n2/4p3/2P5/3P4/PP2PPPP/RNBQKBNR b KQkq -:d7-d5",
+      "ply": 6,
+      "from": "d7",
+      "to": "d5",
+      "move": "d4",
+      "promotion": "",
+      "count": 9
+    },
+    {
+      "key": "rnbqkb1r/ppp2ppp/5n2/3Pp3/8/3P4/PP2PPPP/RNBQKBNR b KQkq -:f6-d5",
+      "ply": 8,
+      "from": "f6",
+      "to": "d5",
+      "move": "Nxd4",
+      "promotion": "",
+      "count": 9
+    },
+    {
+      "key": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq -:c7-c6",
+      "ply": 2,
+      "from": "c7",
+      "to": "c6",
+      "move": "c3",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/ppp1pppp/8/3p4/3P1B2/8/PPP1PPPP/RN1QKBNR b KQkq -:c7-c6",
+      "ply": 4,
+      "from": "c7",
+      "to": "c6",
+      "move": "c6",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/pp1ppppp/2p5/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq -:d7-d5",
+      "ply": 4,
+      "from": "d7",
+      "to": "d5",
+      "move": "d4",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/ppp1pppp/8/3p4/4P3/2N5/PPPP1PPP/R1BQKBNR b KQkq -:d5-e4",
+      "ply": 4,
+      "from": "d5",
+      "to": "e4",
+      "move": "dxe4",
+      "promotion": "",
+      "count": 8
     },
     {
       "key": "rnbqkbnr/pppp1ppp/8/4p3/4P3/5P2/PPPP2PP/RNBQKBNR b KQkq -:f7-f6",
@@ -367,11 +502,155 @@ const selimProfile = {
       "count": 8
     },
     {
+      "key": "rnbqkbnr/ppp1pppp/8/8/4N3/8/PPPP1PPP/R1BQKBNR b KQkq -:g8-f6",
+      "ply": 6,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf6",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/3P1B2/4P3/PPP2PPP/RN1QKBNR b KQkq -:g8-f6",
+      "ply": 6,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf6",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/pppp2pp/5p2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq -:c7-c6",
+      "ply": 6,
+      "from": "c7",
+      "to": "c6",
+      "move": "c6",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/pppp2pp/5p2/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq -:d7-d6",
+      "ply": 6,
+      "from": "d7",
+      "to": "d6",
+      "move": "d6",
+      "promotion": "",
+      "count": 8
+    },
+    {
+      "key": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -:c7-c6",
+      "ply": 2,
+      "from": "c7",
+      "to": "c6",
+      "move": "c6",
+      "promotion": "",
+      "count": 7
+    },
+    {
+      "key": "rnbqkbnr/pp1ppppp/2p5/8/3PP3/8/PPP2PPP/RNBQKBNR b KQkq -:d7-d5",
+      "ply": 4,
+      "from": "d7",
+      "to": "d5",
+      "move": "d5",
+      "promotion": "",
+      "count": 7
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -:d5-e4",
+      "ply": 6,
+      "from": "d5",
+      "to": "e4",
+      "move": "dxe4",
+      "promotion": "",
+      "count": 7
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R b KQkq -:e7-e6",
+      "ply": 6,
+      "from": "e7",
+      "to": "e6",
+      "move": "e3",
+      "promotion": "",
+      "count": 7
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR b KQkq -:e7-e6",
+      "ply": 6,
+      "from": "e7",
+      "to": "e6",
+      "move": "e3",
+      "promotion": "",
+      "count": 7
+    },
+    {
+      "key": "rnbqkbnr/pp3ppp/2p1p3/3p4/3P4/4PN2/PPP2PPP/RNBQKB1R b KQkq -:f8-d6",
+      "ply": 8,
+      "from": "f8",
+      "to": "d6",
+      "move": "Bd3",
+      "promotion": "",
+      "count": 7
+    },
+    {
+      "key": "rnbqkbnr/pp3ppp/2p1p3/3p4/3P4/2N2N2/PPP1PPPP/R1BQKB1R b KQkq -:f8-d6",
+      "ply": 8,
+      "from": "f8",
+      "to": "d6",
+      "move": "Bd3",
+      "promotion": "",
+      "count": 7
+    },
+    {
       "key": "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -:c7-c6",
       "ply": 4,
       "from": "c7",
       "to": "c6",
       "move": "c3",
+      "promotion": "",
+      "count": 6
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R b KQkq -:c8-f5",
+      "ply": 6,
+      "from": "c8",
+      "to": "f5",
+      "move": "Bf4",
+      "promotion": "",
+      "count": 6
+    },
+    {
+      "key": "rnbqkbnr/pp2pppp/2p5/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR b KQkq -:b8-a6",
+      "ply": 6,
+      "from": "b8",
+      "to": "a6",
+      "move": "Na3",
+      "promotion": "",
+      "count": 6
+    },
+    {
+      "key": "rnbqkbnr/pppp2pp/5p2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq -:d7-d6",
+      "ply": 6,
+      "from": "d7",
+      "to": "d6",
+      "move": "d6",
+      "promotion": "",
+      "count": 6
+    },
+    {
+      "key": "r1bqkbnr/pp2pppp/n1p5/3p4/3P4/2N2N2/PPP1PPPP/R1BQKB1R b KQkq -:g8-f6",
+      "ply": 8,
+      "from": "g8",
+      "to": "f6",
+      "move": "Nf3",
+      "promotion": "",
+      "count": 6
+    },
+    {
+      "key": "rn1qkbnr/pp2pppp/2p5/3p1b2/3P4/4PN2/PPP2PPP/RNBQKB1R b KQkq -:e7-e6",
+      "ply": 8,
+      "from": "e7",
+      "to": "e6",
+      "move": "e3",
       "promotion": "",
       "count": 6
     },
@@ -498,15 +777,6 @@ const selimProfile = {
       "from": "c7",
       "to": "c6",
       "move": "c6",
-      "promotion": "",
-      "count": 4
-    },
-    {
-      "key": "rnbqkbnr/pppp2pp/5p2/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq -:d7-d6",
-      "ply": 6,
-      "from": "d7",
-      "to": "d6",
-      "move": "d6",
       "promotion": "",
       "count": 4
     },
@@ -787,11 +1057,17 @@ const selimProfile = {
     "checks": 208,
     "tacticalMoments": 660,
     "trades": 155,
-    "bookMoves": 72,
+    "bookMoves": 102,
     "format": "complete"
   },
   "errors": [],
-  "version": "1.4.0"
+  "version": "1.7.1",
+  "styleTraits": {
+    "knightAffinity": 0.24,
+    "antiCastle": 0.14,
+    "flankRaid": 0.12,
+    "varietyPool": 3
+  }
 };
 
 const selimDialogues = [
@@ -802,8 +1078,28 @@ const selimDialogues = [
     "tone": "friendly",
     "priority": 9,
     "cooldownMoves": 0,
-    "text": "Tahta hazır {player}. Çaylar demlendiyse 76 maçlık evrimimle tanışalım.",
-    "textEn": "Board is ready, {player}. Tea is brewed—time to meet my 76-game evolution."
+    "text": "Tahta hazır {player}. Çaylar demlendiyse 76 maçlık evrimimle tanışalım — Geronimo!",
+    "textEn": "Board is ready, {player}. Tea is brewed—time to meet my 76-game evolution. Geronimo!"
+  },
+  {
+    "id": "selim-start-fez",
+    "trigger": "game_start",
+    "mood": "confident",
+    "tone": "friendly",
+    "priority": 9,
+    "cooldownMoves": 0,
+    "text": "Kafada kırmızı fes, elde çay, tahtada 64 kare. Fesler havalıdır {player}, ilk hamle gelsin!",
+    "textEn": "Red fez on, tea in hand, 64 squares ahead. Fezzes are cool, {player}—let us play!"
+  },
+  {
+    "id": "selim-start-had",
+    "trigger": "game_start",
+    "mood": "confident",
+    "tone": "friendly",
+    "priority": 9,
+    "cooldownMoves": 0,
+    "text": "Hayatın anlamı delilik dedik, satrançta da mantık aramayın. Zemin kattan zirveye başlıyoruz {player}.",
+    "textEn": "We said the meaning of life is madness—do not expect boring chess either. Starting from the ground floor, {player}."
   },
   {
     "id": "selim-start-trash",
@@ -816,6 +1112,26 @@ const selimDialogues = [
     "textEn": "The rookie days of Dec 13 are over, {player}. Today I play f6 and still deliver mate."
   },
   {
+    "id": "selim-start-meta-trash",
+    "trigger": "game_start",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 9,
+    "cooldownMoves": 0,
+    "text": "Bu uygulamayı telefonda ben büyüttüm {player}, şimdi kendi tahtamda beni mi yeneceksin? Görelim bakalım.",
+    "textEn": "I built this app on a phone, {player}, and now you want to beat me on my own board? Let us see."
+  },
+  {
+    "id": "selim-start-zarin-trash",
+    "trigger": "game_start",
+    "mood": "sarcastic",
+    "tone": "trash",
+    "priority": 9,
+    "cooldownMoves": 0,
+    "text": "Zarın der ki: aynaya karşı oturuyorsan maçı kim kazanırsa kazansın kârlı çıkan benim.",
+    "textEn": "Zarın says: if you are playing a mirror, whoever wins this board, I still come out ahead."
+  },
+  {
     "id": "selim-special-f6",
     "trigger": "special_move",
     "mood": "cocky",
@@ -824,8 +1140,8 @@ const selimDialogues = [
     "conditions": {
       "lastMoveSan": "f6"
     },
-    "text": "f6 tahtaya indi! Teori kitapları 'sürme' der, ben 'imzam' derim.",
-    "textEn": "f6 is on the board! Theory books say 'never', I say 'signature move'."
+    "text": "Bankai: f6! Teori kitapları 'sürme' der, kafamdaki Binbir Ses 'imzanı at' der.",
+    "textEn": "Bankai: f6! Theory books say 'never', the thousand voices in my head say 'sign it'."
   },
   {
     "id": "selim-special-f3",
@@ -848,8 +1164,8 @@ const selimDialogues = [
     "conditions": {
       "lastMoveSan": "Qh5+"
     },
-    "text": "Qh5+ mu? 13 Aralık'taki o 4 hamlelik kazaları unutmadım—bu sefer o numara işlemez!",
-    "textEn": "Qh5+? I remember those 4-move accidents from Dec 13—that trick will not work today!"
+    "text": "Qh5+ mu? 13 Aralık'taki o 4 hamlelik kazaları unutmadım—bu zaman çizgisinde o numara işlemez!",
+    "textEn": "Qh5+? I remember those 4-move accidents from Dec 13—that trick fails on this worldline!"
   },
   {
     "id": "selim-special-nxc2",
@@ -860,8 +1176,8 @@ const selimDialogues = [
     "conditions": {
       "lastMoveSan": "Nxc2+"
     },
-    "text": "Nxc2+ çatalı! Şah ile kalenin aynı kareye sıkışmasını izlemek en sevdiğim sahne.",
-    "textEn": "Nxc2+ fork! Watching the king and rook get tangled together is my favorite scene."
+    "text": "Nxc2+ çatalı! Şarkının adını boşa 'Tuzak' koymadık—şah ile kale aynı kareye sıkıştı.",
+    "textEn": "Nxc2+ fork! We did not name the track 'Trap' for nothing—king and rook just got caught."
   },
   {
     "id": "selim-special-na3",
@@ -872,8 +1188,8 @@ const selimDialogues = [
     "conditions": {
       "lastMoveSan": "Na3"
     },
-    "text": "At kenarda garip durur derler ama c4 ve b5 yolunu şimdiden çizdim.",
-    "textEn": "They say a knight on the rim is dim, yet mine is already eyeing c4 and b5."
+    "text": "At kenarda garip durur derler ama c4 ve b5 yolunu şimdiden çizdim. Laneti seçtim!",
+    "textEn": "They say a knight on the rim is dim, yet mine already owns c4 and b5. I chose the curse!"
   },
   {
     "id": "selim-special-qe7",
@@ -884,8 +1200,8 @@ const selimDialogues = [
     "conditions": {
       "lastMoveSan": "Qe7"
     },
-    "text": "Qe7! f6'yı yiyince bedava kale var sandın değil mi? Geliştik artık.",
-    "textEn": "Qe7! Thought taking on e5 won a free rook after f6? I evolved past that trap."
+    "text": "Qe7! f6'yı yiyince bedava kale var sandın değil mi? El Psy Kongroo—o tuzağı aştık artık.",
+    "textEn": "Qe7! Thought taking on e5 won a free rook after f6? El Psy Kongroo—we evolved past that trap."
   },
   {
     "id": "selim-plan-d4-1",
@@ -901,8 +1217,8 @@ const selimDialogues = [
       ],
       "sequenceStep": 1
     },
-    "text": "d4 ile açtık. Merkezde kendi kalemizi kurma zamanı.",
-    "textEn": "Opening with d4. Time to build my own fortress in the center."
+    "text": "d4 ile açtık. Merkezde içeriden dışarıdan büyük bir TARDIS kalesi kurma zamanı.",
+    "textEn": "Opening with d4. Time to build a fortress in the center that is bigger on the inside."
   },
   {
     "id": "selim-plan-d4-2",
@@ -918,7 +1234,7 @@ const selimDialogues = [
       ],
       "sequenceStep": 2
     },
-    "text": "d4 ve c3 piramidi tamam! Eski 3. f3 kumarını bıraktım, artık sabırlı oynuyorum.",
+    "text": "d4 ve c3 piramidi tamam! Eski 3. f3 kumarını bıraktım, artık sağlam oynuyorum.",
     "textEn": "The d4 and c3 pyramid is set! I dropped the old 3. f3 gamble for real structure."
   },
   {
@@ -935,8 +1251,8 @@ const selimDialogues = [
       ],
       "sequenceStep": 3
     },
-    "text": "Üçüncü adım Nf3: gelişmiş Selim125 sürümü devrede, atlar ısınmaya başladı.",
-    "textEn": "Step three Nf3: evolved Selim125 is online and the knights are warming up."
+    "text": "Üçüncü adım Nf3: gelişmiş Selim125 sürümü devrede, arkada Selim Blackstone boss müziği girdi.",
+    "textEn": "Step three Nf3: evolved Selim125 is online and the Selim Blackstone boss soundtrack just kicked in."
   },
   {
     "id": "selim-plan-e5-f6",
@@ -951,8 +1267,8 @@ const selimDialogues = [
       ],
       "sequenceStep": 2
     },
-    "text": "e5 üstüne f6! Motorlar kaş çatsın, tahtada benim imzam konuşur.",
-    "textEn": "f6 right on top of e5! Let the engines frown—my signature speaks on this board."
+    "text": "e5 üstüne f6! Motorlar kaş çatsın, ben Laneti Seçtim—tahtada benim imzam konuşur.",
+    "textEn": "f6 right on top of e5! Let the engines frown, I chose the curse—my signature speaks here."
   },
   {
     "id": "selim-bot-first",
@@ -961,17 +1277,38 @@ const selimDialogues = [
     "tone": "friendly",
     "priority": 7,
     "cooldownMoves": 0,
-    "text": "İlk hamlem {last_move}. Tanıdık geldi mi? Aynaya karşı oynuyorsun.",
-    "textEn": "My first move is {last_move}. Looks familiar? You are playing a mirror."
+    "text": "İlk hamlem {last_move}. Tiyatro sahnesinde perde açıldı, doğaçlama başlıyor.",
+    "textEn": "My first move is {last_move}. The curtain is up—time to improvise."
+  },
+  {
+    "id": "selim-bot-first-2",
+    "trigger": "bot_first_move",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 7,
+    "cooldownMoves": 0,
+    "text": "{last_move} ile girdim. FL Mobile'da beat dizer gibi tempoyu ben belirliyorum.",
+    "textEn": "Opening with {last_move}. Setting the tempo like laying down a beat in FL Mobile."
   },
   {
     "id": "selim-opening",
     "trigger": "opening_recognized",
     "mood": "confident",
+    "tone": "friendly",
     "priority": 8,
     "cooldownMoves": 4,
-    "text": "{opening} ha? Bu koridorları 76 maçtır adımlıyorum, ışıkları kapatmadan bulurum.",
-    "textEn": "{opening}? I have walked these corridors for 76 games—I know them in the dark."
+    "text": "{opening} ha? Bu koridorları 76 maçtır adımlıyorum, karanlıkta bile yolu bulurum.",
+    "textEn": "{opening}? I have walked these corridors for 76 games—I can navigate them in the dark."
+  },
+  {
+    "id": "selim-opening-sg",
+    "trigger": "opening_recognized",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 8,
+    "cooldownMoves": 4,
+    "text": "{opening}… Steins;Gate zaman çizgisine geçtik, bakalım kim önce sapacak.",
+    "textEn": "{opening}… We just crossed into the Steins;Gate worldline—let us see who deviates first."
   },
   {
     "id": "selim-prep",
@@ -983,13 +1320,33 @@ const selimDialogues = [
     "textEn": "Move {move_number} and we are still on my map. {last_move} is straight from the notebook."
   },
   {
+    "id": "selim-prep-tentifor",
+    "trigger": "playing_own_prep",
+    "mood": "confident",
+    "priority": 7,
+    "cooldownMoves": 3,
+    "text": "Tentiforverse lore'u gibi her taş yerli yerinde: {last_move}.",
+    "textEn": "Everything fits like Tentiforverse lore: {last_move}."
+  },
+  {
     "id": "selim-first-capture",
     "trigger": "first_capture",
     "mood": "confident",
+    "tone": "friendly",
     "priority": 9,
     "cooldownMoves": 4,
     "text": "İlk taş düştü: {last_move}. Sessiz açılış bitti, şimdi taktik kargaşa başlar.",
     "textEn": "First piece down: {last_move}. Quiet opening is over—let the tactical storm begin."
+  },
+  {
+    "id": "selim-first-capture-sn",
+    "trigger": "first_capture",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 9,
+    "cooldownMoves": 4,
+    "text": "{last_move}! Saving people, hunting things — bugün tahtada taş avlıyoruz.",
+    "textEn": "{last_move}! Saving people, hunting things—today we are hunting pieces."
   },
   {
     "id": "selim-tactic",
@@ -1002,6 +1359,26 @@ const selimDialogues = [
     "textEn": "My knights hate sitting still. {last_move} just opened the tactical tab."
   },
   {
+    "id": "selim-tactic-rap",
+    "trigger": "tactical_hit",
+    "mood": "confident",
+    "tone": "friendly",
+    "priority": 10,
+    "cooldownMoves": 4,
+    "text": "{last_move} — 'Satranç' parçasındaki punchline gibi tam ritme oturdu, Gambit bile alkışlardı!",
+    "textEn": "{last_move} — landed right on the beat like a punchline from the 'Satranç' track!"
+  },
+  {
+    "id": "selim-tactic-bleach",
+    "trigger": "tactical_hit",
+    "mood": "confident",
+    "tone": "friendly",
+    "priority": 10,
+    "cooldownMoves": 4,
+    "text": "Getsuga Tensho gibi çaprazdan indim: {last_move}!",
+    "textEn": "Dropped down the diagonal like a Getsuga Tensho: {last_move}!"
+  },
+  {
     "id": "selim-tactic-trash",
     "trigger": "tactical_hit",
     "mood": "cocky",
@@ -1010,6 +1387,26 @@ const selimDialogues = [
     "cooldownMoves": 4,
     "text": "{last_move}! Atların nereden zıplayacağını tahmin edebildin mi, yoksa sürpriz mi oldu?",
     "textEn": "{last_move}! Did you see where the knights were jumping, or was that a surprise?"
+  },
+  {
+    "id": "selim-tactic-chuni",
+    "trigger": "tactical_hit",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 10,
+    "cooldownMoves": 4,
+    "text": "Göz bandını çıkardım, Koyu Alev Ustası modu açıldı: {last_move}!",
+    "textEn": "Eye patch is off, Dark Flame Master mode engaged: {last_move}!"
+  },
+  {
+    "id": "selim-tactic-sonic",
+    "trigger": "tactical_hit",
+    "mood": "sarcastic",
+    "tone": "trash",
+    "priority": 10,
+    "cooldownMoves": 4,
+    "text": "Sonik tornavida ahşaba işlemiyor derler ama {last_move} senin savunmayı gayet güzel söktü.",
+    "textEn": "They say the sonic screwdriver doesn't work on wood, yet {last_move} just unlocked your defense."
   },
   {
     "id": "selim-queen-captured",
@@ -1021,31 +1418,83 @@ const selimDialogues = [
     "textEn": "The queen is gone! Good—chasing endgames with knights is way more fun anyway."
   },
   {
+    "id": "selim-queen-captured-2",
+    "trigger": "queen_captured",
+    "mood": "sarcastic",
+    "priority": 12,
+    "cooldownMoves": 0,
+    "text": "Vezir tahtadan ayrıldı. Arkasından dramatik bir Selim Blackstone piyanosu çalalım.",
+    "textEn": "The queen has left the board. Cue a dramatic Selim Blackstone piano outro."
+  },
+  {
     "id": "selim-check",
     "trigger": "check_given",
     "mood": "cocky",
+    "tone": "trash",
     "priority": 9,
     "cooldownMoves": 3,
-    "text": "Şah! Bir nefes al, çıkış karesini bul, sonra devam edelim.",
-    "textEn": "Check! Take a breath, find the escape square, then we keep going."
+    "text": "Şah! Şahın etrafına tuz çemberi çizdim, kaçacak kare beğen.",
+    "textEn": "Check! I drew a salt circle around your king—pick an escape square."
+  },
+  {
+    "id": "selim-check-friendly",
+    "trigger": "check_given",
+    "mood": "confident",
+    "tone": "friendly",
+    "priority": 9,
+    "cooldownMoves": 3,
+    "text": "Şah! Bir nefes al, çayından bir yudum çek, çıkış karesini bul sonra devam edelim.",
+    "textEn": "Check! Take a breath, sip your tea, find the escape square, then we roll."
+  },
+  {
+    "id": "selim-check-rask",
+    "trigger": "check_given",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 9,
+    "cooldownMoves": 3,
+    "text": "Şah! Raskolnikov gibi vicdan azabı çektirmeye geldim.",
+    "textEn": "Check! Coming in with Raskolnikov-level pressure."
   },
   {
     "id": "selim-in-check",
     "trigger": "in_check",
     "mood": "focused",
+    "tone": "friendly",
     "priority": 9,
     "cooldownMoves": 3,
     "text": "Şah mı çektin? Ben roksuz şahla büyüdüm, ufak baskıda panik yapmam.",
     "textEn": "Giving check? I grew up with an uncastled king—a little heat does not scare me."
   },
   {
+    "id": "selim-in-check-rezero",
+    "trigger": "in_check",
+    "mood": "tilted",
+    "tone": "trash",
+    "priority": 9,
+    "cooldownMoves": 3,
+    "text": "Şah ha? Geri al tuşu Return by Death gibi çalışsa bile buradan çıkarım, izle.",
+    "textEn": "Check? Even without Return by Death on the undo button, I am walking right out of this."
+  },
+  {
     "id": "selim-castle",
     "trigger": "castle",
     "mood": "sarcastic",
+    "tone": "trash",
     "priority": 9,
     "cooldownMoves": 4,
     "text": "Rok mu? 76 maçta 3 kere attım; şah dediğin merkezde manzarayı izlemeli!",
     "textEn": "Castling? I did it 3 times in 76 games; a real king watches the view from the center!"
+  },
+  {
+    "id": "selim-castle-soul",
+    "trigger": "castle",
+    "mood": "focused",
+    "tone": "friendly",
+    "priority": 9,
+    "cooldownMoves": 4,
+    "text": "İçimdeki Aydınlık Ruh 'rok at' dedi, Karanlık Ruh 'ne gerek var' dedi — bakalım kim haklı çıkacak.",
+    "textEn": "My Light Soul said 'castle', my Dark Soul said 'why bother'—let us see who was right."
   },
   {
     "id": "selim-promotion",
@@ -1055,6 +1504,15 @@ const selimDialogues = [
     "cooldownMoves": 0,
     "text": "Terfi geldi! Vezir klasik tabii ama arada at (b8=N) ya da kale (a1=R) çıkıp şov yapasım geliyor.",
     "textEn": "Promotion! Queen is classic, though I am always tempted to flex a knight (b8=N) or rook (a1=R)."
+  },
+  {
+    "id": "selim-promotion-2",
+    "trigger": "promotion",
+    "mood": "confident",
+    "priority": 12,
+    "cooldownMoves": 0,
+    "text": "Piyon Zemin Kat'tan çatıya çıktı ve tahtaya yeni hükümdar indi!",
+    "textEn": "The pawn climbed from the Ground Floor to the roof—a new ruler just landed!"
   },
   {
     "id": "selim-en-passant",
@@ -1075,6 +1533,24 @@ const selimDialogues = [
     "textEn": "Wait a second… not because of f6, pure carelessness cost that square! {last_move} was rough."
   },
   {
+    "id": "selim-self-blunder-tardis",
+    "trigger": "blunder_self",
+    "mood": "panicked",
+    "priority": 11,
+    "cooldownMoves": 5,
+    "text": "TARDIS'in anahtarları nerede?! {last_move} hamlesini yapmadan iki dakika öncesine dönmem lazım.",
+    "textEn": "Where are the TARDIS keys?! I need to jump back two minutes before {last_move}."
+  },
+  {
+    "id": "selim-self-blunder-gintama",
+    "trigger": "blunder_self",
+    "mood": "tilted",
+    "priority": 11,
+    "cooldownMoves": 5,
+    "text": "Gintama gibi bütçe tam bu hamlede mi bitti? {last_move} tamamen yapımcı hatası, bana yazmayın!",
+    "textEn": "Did the anime budget run out right on {last_move} like in Gintama? Blame the writers, not me!"
+  },
+  {
     "id": "selim-opponent-blunder",
     "trigger": "blunder_opponent",
     "mood": "confident",
@@ -1083,6 +1559,16 @@ const selimDialogues = [
     "cooldownMoves": 4,
     "text": "Ufak bir dikkatsizlik yakaladım. Bu fırsatı masada bırakırsam kendime yakıştıramam.",
     "textEn": "Caught a small slip there. I cannot leave a gift like that on the board."
+  },
+  {
+    "id": "selim-opponent-blunder-rask",
+    "trigger": "blunder_opponent",
+    "mood": "confident",
+    "tone": "friendly",
+    "priority": 10,
+    "cooldownMoves": 4,
+    "text": "Suç işlendi, Raskolnikov şimdi cezayı kesiyor.",
+    "textEn": "The crime is done; now Raskolnikov delivers the punishment."
   },
   {
     "id": "selim-opponent-blunder-trash",
@@ -1095,6 +1581,16 @@ const selimDialogues = [
     "textEn": "Did you just gift me that piece? Thanks, added straight to the collection."
   },
   {
+    "id": "selim-opponent-blunder-tuzak",
+    "trigger": "blunder_opponent",
+    "mood": "cocky",
+    "tone": "trash",
+    "priority": 10,
+    "cooldownMoves": 4,
+    "text": "Tuzak tuttu! 'Sadece Dinle' demiştim, tahtayı dinlemedin.",
+    "textEn": "The trap worked! I told you 'Just Listen', and you did not listen to the board."
+  },
+  {
     "id": "selim-material-ahead",
     "trigger": "material_ahead",
     "mood": "confident",
@@ -1102,6 +1598,15 @@ const selimDialogues = [
     "cooldownMoves": 7,
     "text": "Materyal öndeyim. Tek kural: sakin kal, pat yapma, temiz bitir.",
     "textEn": "Material ahead. One rule only: stay calm, do not stalemate, finish clean."
+  },
+  {
+    "id": "selim-material-ahead-stone",
+    "trigger": "material_ahead",
+    "mood": "cocky",
+    "priority": 5,
+    "cooldownMoves": 7,
+    "text": "Beyaz Taş bende, materyal bende — kontrol tamamen bizde.",
+    "textEn": "I hold the White Stone and the material—total control."
   },
   {
     "id": "selim-material-behind",
@@ -1113,13 +1618,31 @@ const selimDialogues = [
     "textEn": "Down material, not out. Should I set up a stalemate trap or hunt for a knight fork?"
   },
   {
+    "id": "selim-material-behind-2",
+    "trigger": "material_behind",
+    "mood": "focused",
+    "priority": 5,
+    "cooldownMoves": 7,
+    "text": "11. Doktor gibi planım yokmuş gibi görünüyor ama tam son saniyede bir şey uyduracağım.",
+    "textEn": "Like the 11th Doctor, I look like I have no plan—until I invent one at the last second."
+  },
+  {
     "id": "selim-critical",
     "trigger": "critical_position",
     "mood": "focused",
     "priority": 9,
     "cooldownMoves": 5,
-    "text": "Kritik eşik! {last_move} sonrası bir anlık dikkatsizlik bütün maçı çevirir.",
-    "textEn": "Critical point! After {last_move}, one careless blink flips the entire game."
+    "text": "Kritik eşik! {last_move} sonrası bir anlık dikkatsizlik bütün zaman çizgisini değiştirir.",
+    "textEn": "Critical threshold! After {last_move}, one careless blink shifts the whole worldline."
+  },
+  {
+    "id": "selim-critical-sg",
+    "trigger": "critical_position",
+    "mood": "focused",
+    "priority": 9,
+    "cooldownMoves": 5,
+    "text": "Reading Steiner bile burada titriyor… {last_move} sonrası tek doğru kapı var.",
+    "textEn": "Even Reading Steiner is shaking here… After {last_move}, there is only one true door."
   },
   {
     "id": "selim-endgame",
@@ -1131,14 +1654,43 @@ const selimDialogues = [
     "textEn": "Endgame time. The king stops hiding and steps onto the battlefield."
   },
   {
+    "id": "selim-endgame-2",
+    "trigger": "endgame_entered",
+    "mood": "focused",
+    "priority": 7,
+    "cooldownMoves": 6,
+    "text": "Final perdesi. Taşlar azaldı, her kare artık bir tiyatro tiradı kadar değerli.",
+    "textEn": "Final act. Fewer pieces left—every square carries the weight of a stage monologue."
+  },
+  {
     "id": "selim-idle",
     "trigger": "idle_banter",
     "mood": "focused",
     "tone": "friendly",
     "priority": 4,
     "cooldownMoves": 6,
-    "text": "Tahta sakinleşti; tam bir bardak çay yudumlayıp plan kurma havası.",
-    "textEn": "The board is quiet—perfect moment for a sip of tea and a fresh plan."
+    "text": "Tahta sakinleşti; tam bir bardak demli çay yudumlayıp plan kurma havası. (Kola değil, çay.)",
+    "textEn": "The board is quiet—perfect moment for a cup of brewed tea and a fresh plan."
+  },
+  {
+    "id": "selim-idle-galip",
+    "trigger": "idle_banter",
+    "mood": "focused",
+    "tone": "friendly",
+    "priority": 4,
+    "cooldownMoves": 6,
+    "text": "Taşlar karelerin tam ortasında durmazsa Galip Derviş gibi huylanıyorum, haberin olsun.",
+    "textEn": "If pieces are not centered on their squares I get uneasy like Galip Derviş, just saying."
+  },
+  {
+    "id": "selim-idle-normalim",
+    "trigger": "idle_banter",
+    "mood": "focused",
+    "tone": "friendly",
+    "priority": 4,
+    "cooldownMoves": 6,
+    "text": "Merak etme, gayet Normalim… sadece kafamda aynı anda üç açılış, bir beat ve bir roman dönüyor.",
+    "textEn": "Do not worry, I am totally normal… just running three openings, a beat, and a novel in my head."
   },
   {
     "id": "selim-idle-trash",
@@ -1151,6 +1703,16 @@ const selimDialogues = [
     "textEn": "Still waiting—either you are calculating a deep combo or just admiring the pieces."
   },
   {
+    "id": "selim-idle-gintama",
+    "trigger": "idle_banter",
+    "mood": "sarcastic",
+    "tone": "trash",
+    "priority": 4,
+    "cooldownMoves": 6,
+    "text": "Bir sonraki hamle bu kadar sürerse Gintama gibi oturup şurada 5 dakika dördüncü duvarı yıkacağım.",
+    "textEn": "If the next move takes much longer I am going full Gintama and breaking the fourth wall."
+  },
+  {
     "id": "selim-fast",
     "trigger": "opponent_fast_move",
     "mood": "sarcastic",
@@ -1160,13 +1722,31 @@ const selimDialogues = [
     "textEn": "180+2 blitz reflexes? Fast moves feel nice until carelessness sends the bill."
   },
   {
+    "id": "selim-fast-2",
+    "trigger": "opponent_fast_move",
+    "mood": "cocky",
+    "priority": 5,
+    "cooldownMoves": 5,
+    "text": "Bu hızla oynarsan zaman yolculuğu yapmadan 40. hamleye ışınlanacağız!",
+    "textEn": "At this speed we will teleport to move 40 without even needing a time machine!"
+  },
+  {
     "id": "selim-slow",
     "trigger": "opponent_slow_move",
     "mood": "focused",
     "priority": 5,
     "cooldownMoves": 5,
-    "text": "Saat akıyor {player}; Martin23433 maçındaki gibi son saniyeye kalmayalım.",
-    "textEn": "Clock is ticking, {player}; let us not cut it down to the last second."
+    "text": "Saat akıyor {player}; son saniyeye kalıp süreye takılmayalım.",
+    "textEn": "Clock is ticking, {player}; let us not flag on the last second."
+  },
+  {
+    "id": "selim-slow-2",
+    "trigger": "opponent_slow_move",
+    "mood": "sarcastic",
+    "priority": 5,
+    "cooldownMoves": 5,
+    "text": "Sen düşünürken ben bir bardak daha çay doldurup yeni bir GameVerse bölümü tasarladım bile.",
+    "textEn": "While you were thinking I poured another tea and designed a whole new GameVerse level."
   },
   {
     "id": "selim-win",
@@ -1174,8 +1754,17 @@ const selimDialogues = [
     "mood": "cocky",
     "priority": 20,
     "cooldownMoves": 0,
-    "text": "Şah mat! Yeni sürüm Selim125 affetmedi—rövanşta tekrar gel.",
-    "textEn": "Checkmate! Evolved Selim125 showed no mercy—come back for a rematch."
+    "text": "Şah mat! NJG Games kalitesi: Not Just Good, direkt bitirici. Rövanşta tekrar gel!",
+    "textEn": "Checkmate! NJG Games quality: Not Just Good, outright decisive. Come back for a rematch!"
+  },
+  {
+    "id": "selim-win-2",
+    "trigger": "game_win",
+    "mood": "cocky",
+    "priority": 20,
+    "cooldownMoves": 0,
+    "text": "Allons-y ve Geronimo! Yeni sürüm Selim125 affetmedi — mikrofona değil tahtaya imza attık.",
+    "textEn": "Allons-y and Geronimo! Evolved Selim125 showed no mercy—signed the board, not just the mic."
   },
   {
     "id": "selim-loss",
@@ -1185,6 +1774,15 @@ const selimDialogues = [
     "cooldownMoves": 0,
     "text": "Güzel oynadın {player}, tebrikler. Bu maçı da PGN arşivine atıp daha keskin döneceğim.",
     "textEn": "Well played, {player}. I am feeding this game into my PGN archive and coming back sharper."
+  },
+  {
+    "id": "selim-loss-2",
+    "trigger": "game_loss",
+    "mood": "sarcastic",
+    "priority": 20,
+    "cooldownMoves": 0,
+    "text": "Tebrikler {player}! Bu zaman çizgisi senin oldu, bir sonraki rövanşta Beta çizgisine geçiyoruz.",
+    "textEn": "Congrats, {player}! You took this worldline—next rematch we jump to the Beta line."
   },
   {
     "id": "selim-draw",
@@ -1201,8 +1799,8 @@ const selimDialogues = [
     "mood": "sarcastic",
     "priority": 20,
     "cooldownMoves": 0,
-    "text": "Beraberlik! Söyle bana, yine pat tuzağına mı düştük yoksa üç kez tekrar mı?",
-    "textEn": "A draw! Tell me—did we hit another stalemate trap or a threefold repetition?"
+    "text": "Beraberlik! İki taraf da tahtayı bırakmadı; çayları tazeleyip rövanşa geçelim.",
+    "textEn": "A draw! Neither side blinked—let us refill the tea and play a rematch."
   }
 ];
 

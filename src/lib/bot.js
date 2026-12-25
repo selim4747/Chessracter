@@ -81,10 +81,20 @@ function mirrorSq(square = '') {
   return `${square[0]}${9 - Number(square[1])}`;
 }
 
-// Moves that come from the PGN data of the character.
-// Position keys win: they are the player's own moves in the same position.
-// When the bot plays White, analyzer.js's mirrored Black keys are un-mirrored back to White.
-export function findBookMove(chess, profile = {}) {
+function pickWeightedMove(matches = [], { weighted = false, random = Math.random } = {}) {
+  if (!matches.length) return null;
+  const sorted = matches.slice().sort((a, b) => b.count - a.count);
+  if (!weighted || sorted.length === 1) return sorted[0].move;
+  const total = sorted.reduce((sum, item) => sum + Math.max(1, item.count), 0);
+  let target = Math.max(0, Math.min(total - 1e-9, random() * total));
+  for (const item of sorted) {
+    target -= Math.max(1, item.count);
+    if (target < 0) return item.move;
+  }
+  return sorted[0].move;
+}
+
+export function findBookMove(chess, profile = {}, { weighted = false, random = Math.random } = {}) {
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
   const turn = chess.turn();
@@ -93,32 +103,44 @@ export function findBookMove(chess, profile = {}) {
   const currentPosition = chess.fen().split(' ').slice(0, 4).join(' ');
   const mirroredPosition = turn === 'w' ? mirrorFen(chess.fen()) : null;
   const bookEntries = Array.isArray(profile.moveFingerprint) ? profile.moveFingerprint : [];
+  const exactMatches = [];
+  const seenExact = new Set();
   const positionEntries = [];
   const plyEntries = [];
+
   for (const entry of bookEntries) {
     const key = String(entry?.key || '');
     const parts = key.split(':');
+    const count = Math.max(1, Number(entry?.count) || 1);
     if (parts.length === 2 && parts[1] && !/^\d+$/.test(parts[0])) {
-      // Position key: "<fen position>:<from>-<to>".
       const [from, to] = parts[1].split('-');
       const promotion = entry.promotion || '';
       if (parts[0] === currentPosition) {
         const match = bookMatch(legal, from, to, promotion);
-        if (match) return match;
-      }
-      if (mirroredPosition && parts[0] === mirroredPosition) {
+        if (match && !seenExact.has(match.san)) {
+          seenExact.add(match.san);
+          exactMatches.push({ move: match, count });
+        }
+      } else if (mirroredPosition && parts[0] === mirroredPosition) {
         const match = bookMatch(legal, mirrorSq(from), mirrorSq(to), promotion);
-        if (match) return match;
+        if (match && !seenExact.has(match.san)) {
+          seenExact.add(match.san);
+          exactMatches.push({ move: match, count });
+        }
       }
-      positionEntries.push({ from, to, promotion, count: Number(entry.count) || 1, ply: Number(entry.ply) || 0 });
+      positionEntries.push({ from, to, promotion, count, ply: Number(entry.ply) || 0 });
       continue;
     }
-    // Legacy key format: "2:e7-e5".
     const [entryPly, route] = parts;
     if (!route) continue;
     const [from, to] = route.split('-');
-    plyEntries.push({ from, to, promotion: '', count: Number(entry.count) || 1, ply: Number(entryPly) || 0 });
+    plyEntries.push({ from, to, promotion: '', count, ply: Number(entryPly) || 0 });
   }
+
+  if (exactMatches.length) {
+    return pickWeightedMove(exactMatches, { weighted, random });
+  }
+
   const bestPlyMove = (entries, targetPly) => entries
     .filter((entry) => entry.ply === targetPly)
     .sort((a, b) => b.count - a.count)[0];
@@ -137,7 +159,6 @@ export function findBookMove(chess, profile = {}) {
     }
   }
   for (const opening of Array.isArray(profile.openingFingerprint) ? profile.openingFingerprint : []) {
-    // Only use opening lines that actually belong to the bot's current color (or generic demo lines).
     if (opening?.playerSide && opening.playerSide !== 'all' && opening.playerSide !== turn) continue;
     const tokens = (opening?.moves || []).flatMap((line) => String(line).trim().split(/\s+/)).filter(Boolean);
     if (!tokens.length || tokens.length < history.length) continue;
@@ -187,7 +208,7 @@ export function chooseBotMoveFromCandidates(
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
 
-  const book = findBookMove(chess, profile);
+  const book = findBookMove(chess, profile, { weighted: true, random });
   if (book && random() < 0.85) {
     return { ...book, botScore: 10, source: 'pgn-book' };
   }
@@ -231,12 +252,15 @@ export function chooseBotMoveFromCandidates(
     const isCastle = move.san === 'O-O' || move.san === 'O-O-O';
     let styleBonus = 0;
 
+    const traits = profile.styleTraits || {};
     if (isCheck) styleBonus += 0.16 + aggression * 0.48;
     if (isCapture) {
       styleBonus += trade >= 0.5 ? (trade - 0.35) * 0.65 : -(0.5 - trade) * 0.35;
     }
     if (move.promotion) styleBonus += 0.45;
-    if (isCastle) styleBonus += 0.12 + (1 - aggression) * 0.26;
+    if (isCastle) styleBonus += Math.max(-0.12, 0.12 + (1 - aggression) * 0.26 - (Number(traits.antiCastle) || 0));
+    if (move.piece === 'n' && traits.knightAffinity) styleBonus += Number(traits.knightAffinity);
+    if (traits.flankRaid && ['a', 'b', 'g', 'h'].includes(move.to[0])) styleBonus += Number(traits.flankRaid);
     styleBonus += centerScore(move.to) * aggression * 0.25;
     if (move.flags.includes('e')) styleBonus += 0.2;
     if (book && move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || '')) {
@@ -266,6 +290,15 @@ export function chooseBotMoveFromCandidates(
     .sort((a, b) => b.hybridScore - a.hybridScore || b.cp - a.cp);
 
   const pool = viable.length ? viable : scored;
+  const varietyPool = Number(profile.styleTraits?.varietyPool) || 0;
+  const closeVariety = varietyPool > 1 && difficulty !== 'hard'
+    ? pool.filter((entry) => bestCp - entry.cp <= 55).slice(0, varietyPool)
+    : [];
+  if (closeVariety.length > 1) {
+    const pickIdx = Math.min(closeVariety.length - 1, Math.floor(random() * closeVariety.length));
+    const chosenVar = closeVariety[pickIdx];
+    return { ...chosenVar.move, botScore: chosenVar.hybridScore, engineCp: chosenVar.cp, source: 'stockfish+dna' };
+  }
   const topN = (difficulty === 'hard' || sharpness >= 0.72) ? 1 : Math.min(pool.length, 2);
   const chosen = pool[Math.min(topN - 1, Math.floor(random() * topN))];
   return { ...chosen.move, botScore: chosen.hybridScore, engineCp: chosen.cp, source: 'stockfish+dna' };
@@ -280,7 +313,7 @@ export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}
   const trade = clamp01(stats.tradePreference);
   const sharpness = clamp01(stats.tacticalSharpness);
   const blunder = clamp01(stats.blunderRate, 0.05);
-  const book = findBookMove(chess, profile);
+  const book = findBookMove(chess, profile, { weighted: true, random });
   const scored = legal.map((move) => {
     const capturedValue = move.captured ? PIECE_VALUE[move.captured] || 0 : 0;
     const check = move.san.includes('+') || move.san.includes('#');

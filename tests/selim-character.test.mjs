@@ -2,17 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { getDefaultCharacter } from '../src/data/characters.js';
-import { findBookMove, playstyleLabel } from '../src/lib/bot.js';
+import { chooseBotMoveFromCandidates, findBookMove, playstyleLabel } from '../src/lib/bot.js';
 import { createDialogueManager } from '../src/lib/dialogue.js';
 
-test('evolved Selim125 profile reflects 76-game DNA and both White/Black signature openings', () => {
+test('evolved Selim125 profile reflects 76-game DNA and keeps signature openings as #1', () => {
   const pack = getDefaultCharacter('selim');
   assert.equal(pack.profile.id, 'selim');
   assert.equal(pack.profile.name, 'Selim125');
   assert.equal(pack.profile.analyzedGames, 76);
   assert.equal(playstyleLabel(pack.profile.stats), 'attacker');
 
-  // As White: evolved d4 -> c3 -> Nf3 -> Bf4 pyramid (no early 3. f3 weakness)
   const asWhite = new Chess();
   assert.equal(findBookMove(asWhite, pack.profile)?.san, 'd4');
   asWhite.move('d4');
@@ -25,7 +24,6 @@ test('evolved Selim125 profile reflects 76-game DNA and both White/Black signatu
   asWhite.move('e6');
   assert.equal(findBookMove(asWhite, pack.profile)?.san, 'Bf4');
 
-  // As Black: signature e5 -> f6 AND evolved Damiano refutation Qe7!
   const asBlack = new Chess();
   asBlack.move('e4');
   assert.equal(findBookMove(asBlack, pack.profile)?.san, 'e5');
@@ -37,14 +35,47 @@ test('evolved Selim125 profile reflects 76-game DNA and both White/Black signatu
   assert.equal(findBookMove(asBlack, pack.profile)?.san, 'Qe7');
 });
 
-test('Selim125 custom dialogues cover all triggers in TR/EN plus signature move & sequence lines', () => {
+test('Selim125 plays varied authentic openings in weighted mode without losing identity', () => {
+  const profile = getDefaultCharacter('selim').profile;
+
+  const whiteMoves = new Set();
+  const start = new Chess();
+  for (const r of [0, 0.25, 0.5, 0.78, 0.95]) {
+    const mv = findBookMove(start, profile, { weighted: true, random: () => r });
+    if (mv) whiteMoves.add(mv.san);
+  }
+  assert.ok(whiteMoves.has('d4'), 'must retain primary d4');
+  assert.ok(whiteMoves.size >= 2, `expected varied White openings, got ${[...whiteMoves]}`);
+
+  const blackMoves = new Set();
+  const afterE4 = new Chess();
+  afterE4.move('e4');
+  for (const r of [0, 0.4, 0.82, 0.96]) {
+    const mv = findBookMove(afterE4, profile, { weighted: true, random: () => r });
+    if (mv) blackMoves.add(mv.san);
+  }
+  assert.ok(blackMoves.has('e5'), 'must retain primary e5');
+  assert.ok(blackMoves.size >= 2, `expected varied Black replies, got ${[...blackMoves]}`);
+
+  const mid = new Chess('r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R w KQkq - 4 4');
+  const bareSelim = { ...profile, moveFingerprint: [], openingFingerprint: [] };
+  const close = [
+    { rank: 1, cp: 10, san: 'd3', from: 'd2', to: 'd3' },
+    { rank: 2, cp: 8, san: 'Na3', from: 'b1', to: 'a3' }
+  ];
+  const chosen = chooseBotMoveFromCandidates(mid, bareSelim, close, { difficulty: 'hard', random: () => 0.99 });
+  assert.equal(chosen.san, 'Na3');
+});
+
+test('Selim125 personal dialogues cover all triggers in TR/EN and rotate fresh references', () => {
   const pack = getDefaultCharacter('selim');
+  assert.ok(pack.dialogues.length >= 60, `expected rich dialogue pool, got ${pack.dialogues.length}`);
   for (const item of pack.dialogues) {
     assert.ok(item.text?.trim(), `${item.id} tr`);
     assert.ok(item.textEn?.trim(), `${item.id} en`);
   }
 
-  const manager = createDialogueManager(pack.dialogues);
+  const manager = createDialogueManager(pack.dialogues, { random: () => 0 });
   const base = { player: 'Selim', opponent: 'Selim125', opening: "Queen's Pawn Game", evalDiff: 0 };
 
   const f6Line = manager.choose('special_move', { ...base, move_number: 2, last_move: 'f6' });
@@ -71,4 +102,9 @@ test('Selim125 custom dialogues cover all triggers in TR/EN plus signature move 
     moveHistorySan: ['d4', 'c3', 'Nf3']
   });
   assert.match(plan3.rendered, /Nf3/);
+
+  const t1 = manager.choose('tactical_hit', { ...base, tone: 'friendly', mood: 'confident', move_number: 6, last_move: 'Nd5' });
+  const t2 = manager.choose('tactical_hit', { ...base, tone: 'friendly', mood: 'confident', move_number: 12, last_move: 'Nf6+' });
+  const t3 = manager.choose('tactical_hit', { ...base, tone: 'friendly', mood: 'confident', move_number: 18, last_move: 'Bxf7+' });
+  assert.equal(new Set([t1.id, t2.id, t3.id]).size, 3, 'least-used rotation must surface 3 distinct lines');
 });

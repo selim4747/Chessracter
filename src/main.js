@@ -31,7 +31,7 @@ import { renderAnalysis, renderDNA, renderDialogueStudio } from './ui/inspector.
 import './styles.css';
 
 const app = document.querySelector('#app');
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -1437,7 +1437,7 @@ function executeArenaMove({ singleStep = false } = {}) {
     }
   };
 
-  const book = findBookMove(state.chess, scaled);
+  const book = findBookMove(state.chess, scaled, { weighted: true });
   if (book && Math.random() < 0.85) {
     finishMove(book, analyzePosition(state.chess));
     return;
@@ -1699,7 +1699,7 @@ function scheduleBotMove() {
   };
 
   // If the character has an opening book move from PGN, play it naturally after a short pause.
-  const book = findBookMove(state.chess, profile);
+  const book = findBookMove(state.chess, profile, { weighted: true });
   if (book && Math.random() < 0.85) {
     window.setTimeout(() => applyCandidate(book), 320);
     return;

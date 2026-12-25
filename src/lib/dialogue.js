@@ -34,7 +34,6 @@ export const TRIGGERS = [
 
 export const TONES = ['friendly', 'trash'];
 
-// Dialogue tone: explicit tone wins; otherwise cheeky moods count as trash talk.
 export function dialogueTone(item = {}) {
   if (TONES.includes(item.tone)) return item.tone;
   return ['cocky', 'sarcastic', 'tilted'].includes(item.mood) ? 'trash' : 'friendly';
@@ -83,13 +82,14 @@ export function fillPlaceholders(text, context) {
   return String(text || '').replace(/\{(\w+)\}/g, (_, key) => context[key] ?? '—');
 }
 
-export function createDialogueManager(dialogues = []) {
+export function createDialogueManager(dialogues = [], { random = Math.random } = {}) {
   const used = new Map();
+  const useCount = new Map();
   const recent = [];
   let lastSpokenMove = -99;
 
   return {
-    choose(trigger, context) {
+    choose(trigger, context = {}) {
       const lang = context.lang || getLanguage();
       const currentMove = context.move_number ?? context.moveNumber ?? 0;
       const eligible = dialogues
@@ -97,21 +97,36 @@ export function createDialogueManager(dialogues = []) {
         .filter((item) => currentMove - (used.get(item.id) ?? -99) >= (item.cooldownMoves || 0))
         .filter((item) => (item.cooldownMoves || 0) > 0 || !recent.slice(-3).includes(item.id));
       if (!eligible.length) return null;
-      // Tone preference: keep only lines of the chosen tone when the character has them.
+
       let pool = eligible;
       if (TONES.includes(context.tone)) {
         const toned = eligible.filter((item) => dialogueTone(item) === context.tone);
         if (toned.length) pool = toned;
       }
-      // Mood preference: lines that match the current game mood come first.
+
       const gameMood = context.mood;
-      pool = pool.slice().sort((a, b) => {
-        const moodDiff = (b.mood === gameMood ? 1 : 0) - (a.mood === gameMood ? 1 : 0);
-        if (moodDiff) return moodDiff;
-        return (b.priority || 0) - (a.priority || 0);
-      });
-      const item = pool[0];
+      const scored = pool.map((item) => ({
+        item,
+        moodMatch: item.mood === gameMood ? 1 : 0,
+        priority: item.priority || 0,
+        times: useCount.get(item.id) || 0
+      })).sort((a, b) => (
+        (b.moodMatch - a.moodMatch) ||
+        (b.priority - a.priority) ||
+        (a.times - b.times)
+      ));
+
+      const top = scored[0];
+      const tied = scored.filter((entry) => (
+        entry.moodMatch === top.moodMatch &&
+        entry.priority === top.priority &&
+        entry.times === top.times
+      ));
+      const pickIndex = tied.length > 1 ? Math.min(tied.length - 1, Math.floor(random() * tied.length)) : 0;
+      const item = tied[pickIndex].item;
+
       used.set(item.id, currentMove);
+      useCount.set(item.id, (useCount.get(item.id) || 0) + 1);
       recent.push(item.id);
       if (recent.length > 12) recent.shift();
       lastSpokenMove = currentMove;
@@ -127,7 +142,12 @@ export function createDialogueManager(dialogues = []) {
     canSpeak(moveNumber, critical = false) {
       return critical || moveNumber - lastSpokenMove >= 2;
     },
-    reset() { used.clear(); recent.length = 0; lastSpokenMove = -99; }
+    reset() {
+      used.clear();
+      useCount.clear();
+      recent.length = 0;
+      lastSpokenMove = -99;
+    }
   };
 }
 
@@ -135,7 +155,6 @@ export function moodClass(mood) {
   return `mood-${mood || 'focused'}`;
 }
 
-// Trigger storage: the game stores triggers as English keys; the UI shows them in the selected language.
 export function normalizeTriggerText(value = '') {
   return String(value).trim().toLowerCase()
     .replace(/ı/g, 'i').replace(/İ/g, 'i').replace(/ş/g, 's').replace(/Ş/g, 's').replace(/ğ/g, 'g').replace(/Ğ/g, 'g')
@@ -147,7 +166,6 @@ export function humanizeTrigger(key = '') {
   return String(key).replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-// Accepts a canonical English key or a trigger label in any supported language.
 export function resolveTrigger(input) {
   const raw = String(input ?? '').trim();
   if (!raw) return { trigger: 'custom_event', custom: false };
@@ -165,7 +183,6 @@ export function resolveTrigger(input) {
 
 const SAFE_TRIGGER_KEY = /^[a-z0-9_]+$/;
 
-// Keeps legacy Turkish or free-text triggers readable: canonical English key in data, TR/EN labels for display.
 export function normalizeDialogueTrigger(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
   const raw = String(item.trigger ?? '').trim();
