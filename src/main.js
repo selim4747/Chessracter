@@ -2,9 +2,9 @@ import { Chess } from 'chess.js';
 import { fillDialogueEnglish, getDefaultCharacter, listDefaultCharacters } from './data/characters.js';
 import { analyzePgn, analyzePositionProfile } from './lib/analyzer.js';
 import { avatarSvg } from './lib/avatar.js';
-import { botAdvantage, chooseBotMove, computeGameMood, playstyleLabel, staticEvalWhite } from './lib/bot.js';
+import { botAdvantage, chooseBotMove, chooseBotMoveFromCandidates, computeGameMood, difficultyEngineOptions, findBookMove, playstyleLabel, staticEvalWhite } from './lib/bot.js';
 import { coachLine, gradeMove } from './lib/coach.js';
-import { analyzePosition, analyzeWithStockfish } from './lib/engine.js';
+import { analyzePosition, analyzeWithStockfish, cancelLowPriorityAnalysis, getEngineStatus, subscribeEngineStatus, warmupStockfish } from './lib/engine.js';
 import { detectMoveEvents } from './lib/events.js';
 import { PERSONALITIES, TRIGGERS, createDialogueManager, derivePersonality, dialogueText, humanizeTrigger, moodClass, moodLabel, normalizeDialogueTrigger, normalizeTriggerText, personalityLabel, resolveTrigger } from './lib/dialogue.js';
 import { downloadJson, downloadText } from './lib/exporter.js';
@@ -96,6 +96,9 @@ const state = {
   analysis: null,
   analysisBusy: false,
   botThinking: false,
+  engineStatus: getEngineStatus(),
+  gameEpoch: 0,
+  evalToken: 0,
   opening: 'Unclassified opening',
   pgnSummary: null,
   previewDialogue: null,
@@ -355,10 +358,18 @@ function currentEvalWhiteCp() {
     return state.chess.turn() === 'w' ? -10000 : 10000;
   }
   if (state.chess.isDraw() || state.chess.isStalemate()) return 0;
-  if (state.analysis?.engine === 'stockfish.js-wasm' && typeof state.analysis.evalCp === 'number') {
+  if (state.analysis?.engine === 'stockfish.js-wasm' && state.analysis.fen === state.chess.fen() && typeof state.analysis.evalCp === 'number') {
     return state.chess.turn() === 'w' ? state.analysis.evalCp : -state.analysis.evalCp;
   }
   return staticEvalWhite(state.chess);
+}
+
+function currentEvalWhiteMate() {
+  if (state.chess.isCheckmate()) return 0;
+  if (state.analysis?.engine === 'stockfish.js-wasm' && state.analysis.fen === state.chess.fen() && state.analysis.evalMate != null) {
+    return state.chess.turn() === 'w' ? state.analysis.evalMate : -state.analysis.evalMate;
+  }
+  return null;
 }
 
 function evalWhitePercent(cp) {
@@ -367,10 +378,79 @@ function evalWhitePercent(cp) {
   return Math.max(4, Math.min(96, Math.round(50 + 46 * Math.tanh(cp / 450))));
 }
 
-function formatEvalLabel(cp) {
+function formatEvalLabel(cp, mate = null) {
+  if (mate != null && mate !== 0) return `${mate > 0 ? '+' : '-'}M${Math.abs(mate)}`;
   if (cp >= 9000) return '+M';
   if (cp <= -9000) return '-M';
   return `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(2)}`;
+}
+
+function formatCandidateScore(candidate) {
+  if (candidate?.mate != null && candidate.mate !== 0) {
+    return `${candidate.mate > 0 ? '+' : '-'}M${Math.abs(candidate.mate)}`;
+  }
+  const value = Number(candidate?.score) || 0;
+  return `${value >= 0 ? '+' : ''}${value.toFixed(2)}`;
+}
+
+function engineStatusLabel() {
+  if (state.engineStatus === 'fallback') return t('match.evalNote');
+  return t('engine.ready');
+}
+
+function updateAnalysisDisplay() {
+  const cp = currentEvalWhiteCp();
+  const mate = currentEvalWhiteMate();
+  const label = formatEvalLabel(cp, mate);
+  const pctWhite = evalWhitePercent(cp);
+  const evalSource = state.analysis?.engine === 'stockfish.js-wasm' ? 'stockfish wasm' : t('match.evalNote');
+
+  const scoreEl = app.querySelector('.match-score strong');
+  if (scoreEl) scoreEl.textContent = label;
+  const sourceEl = app.querySelector('.match-score .eval-label');
+  if (sourceEl) sourceEl.textContent = evalSource;
+
+  const barEl = app.querySelector('.eval-bar');
+  if (barEl) {
+    barEl.title = label;
+    barEl.setAttribute('aria-label', `${t('eval.bar')}: ${label}`);
+    const fill = barEl.querySelector('.eval-bar-fill');
+    if (fill) fill.style.height = `${pctWhite}%`;
+  }
+
+  const card = app.querySelector('.analysis-card');
+  if (card) {
+    const countEl = card.querySelector('.card-heading .mono');
+    if (countEl) countEl.textContent = `MULTIPV ${state.analysis?.candidates?.length || 0}`;
+    const listWrap = card.querySelector('.candidate-list, .move-empty');
+    if (listWrap) {
+      const html = state.analysis?.candidates?.length
+        ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${escapeHtml(candidate.san)}</b><span class="candidate-score">${escapeHtml(formatCandidateScore(candidate))}</span><span class="candidate-source">${escapeHtml(candidate.source)}</span></div>`).join('')}</div>`
+        : `<div class="move-empty">${t('candidates.empty')}</div>`;
+      listWrap.outerHTML = html;
+    }
+  }
+
+  const statusEl = app.querySelector('.engine-status');
+  if (statusEl) {
+    statusEl.innerHTML = `<i></i> ${escapeHtml(engineStatusLabel())}`;
+  }
+}
+
+function refreshLiveEval() {
+  if (state.chess.isGameOver() || state.botThinking) return;
+  const fen = state.chess.fen();
+  const epoch = state.gameEpoch;
+  const token = ++state.evalToken;
+  analyzeWithStockfish(state.chess, { depth: 9, multiPV: 4, movetime: 550, timeoutMs: 3500, priority: 'low' })
+    .then((analysis) => {
+      if (epoch !== state.gameEpoch || token !== state.evalToken || state.chess.fen() !== fen) return;
+      state.analysis = analysis;
+      updateAnalysisDisplay();
+    })
+    .catch(() => {
+      // Quietly keep the local heuristic analysis when cancelled or offline.
+    });
 }
 
 function currentOpening() {
@@ -457,6 +537,8 @@ function pushCoach(graded, move) {
 }
 
 function resetGame({ speak = true } = {}) {
+  state.gameEpoch += 1;
+  cancelLowPriorityAnalysis();
   state.chess = new Chess();
   state.selectedSquare = null;
   state.pendingPromotion = null;
@@ -480,6 +562,7 @@ function resetGame({ speak = true } = {}) {
   clearTraits();
   if (speak) pushDialogue('game_start', {}, true);
   render();
+  refreshLiveEval();
 }
 
 function undoMove() {
@@ -500,17 +583,43 @@ function undoMove() {
   state.analysis = analyzePosition(state.chess);
   state.opening = currentOpening();
   state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade });
+  state.gameEpoch += 1;
+  cancelLowPriorityAnalysis();
   state.gameOverRecorded = false;
   state.clock.timeoutWinner = null;
   render();
+  refreshLiveEval();
 }
 
 function showHint() {
-  const analysis = analyzePosition(state.chess);
-  const c = analysis?.candidates?.[0];
-  if (!c) return;
-  state.hint = { from: c.from, to: c.to, san: c.san };
-  render();
+  if (state.botThinking || state.chess.isGameOver()) return;
+  const fen = state.chess.fen();
+  const cached = state.analysis?.engine === 'stockfish.js-wasm' && state.analysis.fen === fen
+    ? state.analysis.candidates?.[0]
+    : null;
+  if (cached?.from && cached?.to) {
+    state.hint = { from: cached.from, to: cached.to, san: cached.san };
+    render();
+    return;
+  }
+  const epoch = state.gameEpoch;
+  analyzeWithStockfish(state.chess, { depth: 10, multiPV: 3, movetime: 650, timeoutMs: 3500, priority: 'high' })
+    .then((analysis) => {
+      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      state.analysis = analysis;
+      const top = analysis.candidates?.[0];
+      if (top?.from && top?.to) {
+        state.hint = { from: top.from, to: top.to, san: top.san };
+        render();
+      }
+    })
+    .catch(() => {
+      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      const fallback = analyzePosition(state.chess).candidates?.[0];
+      if (!fallback) return;
+      state.hint = { from: fallback.from, to: fallback.to, san: fallback.san };
+      render();
+    });
 }
 
 function makeGameEntry({ source = 'manual' } = {}) {
@@ -567,6 +676,8 @@ function saveCurrentGame() {
 function loadGame(id) {
   const entry = state.savedGames.find((g) => g.id === id);
   if (!entry) return;
+  state.gameEpoch += 1;
+  cancelLowPriorityAnalysis();
   stopClock();
   state.chess = new Chess();
   let loadFailed = false;
@@ -595,6 +706,8 @@ function loadGame(id) {
   if (state.clock.enabled) startClock();
   state.showSavedGames = false;
   render();
+  if (!state.chess.isGameOver() && state.chess.turn() === 'b') scheduleBotMove();
+  else refreshLiveEval();
 }
 
 function deleteGame(id) {
@@ -745,20 +858,25 @@ function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
   }
   render();
   if (!state.chess.isGameOver() && state.chess.turn() === 'b') scheduleBotMove();
+  else if (!state.chess.isGameOver()) refreshLiveEval();
 }
 
 function scheduleBotMove() {
   if (state.botThinking || state.clock.timeoutWinner) return;
   state.botThinking = true;
+  const epoch = state.gameEpoch;
+  const fen = state.chess.fen();
+  const profile = effectiveProfile();
+  const difficulty = state.difficulty;
+  const startedAt = Date.now();
   render();
-  window.setTimeout(() => {
-    if (state.chess.isGameOver() || state.chess.turn() !== 'b') {
+
+  const applyCandidate = (candidate) => {
+    if (epoch !== state.gameEpoch || state.chess.fen() !== fen || state.chess.isGameOver() || state.chess.turn() !== 'b' || state.clock.timeoutWinner) {
       state.botThinking = false;
       render();
       return;
     }
-    // The bot plays in the style of the character: stats + PGN book decide the move.
-    const candidate = chooseBotMove(state.chess, effectiveProfile());
     if (!candidate) {
       state.botThinking = false;
       render();
@@ -773,7 +891,30 @@ function scheduleBotMove() {
       state.botThinking = false;
       render();
     }
-  }, 400);
+  };
+
+  // If the character has an opening book move from PGN, play it naturally after a short pause.
+  const book = findBookMove(state.chess, profile);
+  if (book && Math.random() < 0.85) {
+    window.setTimeout(() => applyCandidate(book), 320);
+    return;
+  }
+
+  // Otherwise ask Stockfish WASM for top MultiPV candidates and let the character's DNA choose.
+  const engineOpts = { ...difficultyEngineOptions(difficulty), priority: 'high' };
+  analyzeWithStockfish(state.chess, engineOpts)
+    .then((analysis) => {
+      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      const candidate = chooseBotMoveFromCandidates(state.chess, profile, analysis.candidates, { difficulty });
+      const wait = Math.max(0, 260 - (Date.now() - startedAt));
+      window.setTimeout(() => applyCandidate(candidate), wait);
+    })
+    .catch(() => {
+      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      const candidate = chooseBotMove(state.chess, profile);
+      const wait = Math.max(0, 260 - (Date.now() - startedAt));
+      window.setTimeout(() => applyCandidate(candidate), wait);
+    });
 }
 
 function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkMs = null } = {}) {
@@ -861,8 +1002,9 @@ function boardMarkup() {
 
 function renderEvalBar() {
   const cp = currentEvalWhiteCp();
+  const mate = currentEvalWhiteMate();
   const whitePct = evalWhitePercent(cp);
-  const label = formatEvalLabel(cp);
+  const label = formatEvalLabel(cp, mate);
   return `<div class="eval-bar ${state.flipped ? 'flipped' : ''}" role="img" aria-label="${t('eval.bar')}: ${label}" title="${label}"><span class="eval-bar-fill" style="height:${whitePct}%"></span><i class="eval-bar-mid"></i></div>`;
 }
 
@@ -1086,12 +1228,12 @@ function renderMain() {
   const savedCount = readSavedCharacters().length;
   const openLabel = state.opening === 'Opening not locked' ? t('match.openingScan') : state.opening === 'Unclassified opening' ? t('match.unclassified') : escapeHtml(state.opening.toUpperCase());
   const evalCp = currentEvalWhiteCp();
-  const evalLabel = formatEvalLabel(evalCp);
+  const evalLabel = formatEvalLabel(evalCp, currentEvalWhiteMate());
   const evalSource = state.analysis?.engine === 'stockfish.js-wasm' ? 'stockfish wasm' : t('match.evalNote');
-  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}<aside id="sidebar-drawer" class="sidebar ${state.drawerOpen ? 'open' : ''}"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="sidebar-tools"><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button><button type="button" class="drawer-close" data-action="close-drawer" aria-label="${t('drawer.close')}">×</button></div></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button type="button" class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button type="button" class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${t('engine.ready')}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-stage">${renderEvalBar()}<div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker()}${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}<aside id="sidebar-drawer" class="sidebar ${state.drawerOpen ? 'open' : ''}"><div class="sidebar-header"><div><span class="eyebrow">${t('brand.tag')}</span><h1>Chessracter<span class="brand-dot">.</span></h1></div><div class="sidebar-tools"><div class="lang-switch" role="group" aria-label="${t('lang.label')}"><button type="button" class="${lang() === 'tr' ? 'active' : ''}" data-lang="tr">TR</button><button type="button" class="${lang() === 'en' ? 'active' : ''}" data-lang="en">EN</button></div><button type="button" class="theme-toggle ${state.colorTheme ? 'active' : ''}" data-action="toggle-color" aria-pressed="${state.colorTheme}" title="${t('theme.label')}">${state.colorTheme ? t('theme.color') : t('theme.gray')}</button><button type="button" class="drawer-close" data-action="close-drawer" aria-label="${t('drawer.close')}">×</button></div></div><div class="sidebar-note"><span class="signal-bars"><i></i><i></i><i></i></span><div><b>${t('sidebar.localTitle')}</b><span>${t('sidebar.localNote')}</span></div></div><div class="sidebar-section"><div class="section-label"><span>${t('sidebar.characters')}</span><span class="mono tiny">${String(listDefaultCharacters().length + savedCount).padStart(2, '0')}</span></div><div class="character-list">${renderCharacterList()}</div>${savedCount ? `<div class="saved-tools"><button type="button" class="sample-button" data-action="export-all">${t('sidebar.exportAll', { count: savedCount })}</button></div>` : ''}<label class="sample-button import-button">${t('sidebar.import')}<input id="import-input" type="file" accept=".json,application/json"/></label></div><div class="sidebar-section upload-section"><div class="section-label"><span>${t('sidebar.newDna')}</span><span class="mono tiny">PGN</span></div><label class="player-field"><span>${t('upload.playerLabel')}</span><input id="pgn-player-input" type="text" autocomplete="off" spellcheck="false" placeholder="${t('upload.playerPlaceholder')}" value="${escapeHtml(state.playerHandle)}"/></label><label class="upload-drop" for="pgn-input"><input id="pgn-input" type="file" accept=".pgn,text/plain"/><span class="upload-icon">↑</span><b>${t('upload.title')}</b><small>${escapeHtml(state.uploadNote)}</small></label><button type="button" class="sample-button" data-action="load-sample">${t('upload.sample')} <span>↗</span></button></div>${cloud.config.enabled ? `<div class="sidebar-section cloud-section"><div class="section-label"><span>${t('cloud.title')}</span><span class="mono tiny">${state.cloudUser ? 'ONLINE' : 'AUTH'}</span></div>${renderCloudPanel()}</div>` : ''}<div class="sidebar-bottom"><div class="sync-state"><span class="sync-icon">↻</span><div><b>${t('sync.local')}</b><span>${escapeHtml(state.repoStatus)}</span></div></div><div class="sidebar-credits"><span>CHESSRACTER / v${APP_VERSION}</span><span>EVREN READY</span></div></div></aside><main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2>${escapeHtml(profile.name)} <span>vs</span> ${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble()}</div><div class="board-frame"><div class="board-shell"><div class="board-stage">${renderEvalBar()}<div class="chess-board">${boardMarkup()}</div></div></div><div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === 'w' ? t('turn.you') : t('turn.bot')}</span><span class="mono tiny">FEN ${escapeHtml(state.chess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker()}${renderGameOver()}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock()}
 ${state.showSavedGames ? renderSavedGames() : ''}
-${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${candidate.score.toFixed(2)}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
+${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${escapeHtml(formatCandidateScore(candidate))}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
 }
 
 function render() {
@@ -1507,6 +1649,11 @@ app.addEventListener('submit', (event) => {
   render();
 });
 
+subscribeEngineStatus((next) => {
+  state.engineStatus = next;
+  updateAnalysisDisplay();
+});
+warmupStockfish();
 state.analysis = analyzePosition(state.chess);
 resetGame();
 // Saved analysis characters restore offline; otherwise load the bundled Vera pack.

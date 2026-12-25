@@ -128,9 +128,129 @@ export function findBookMove(chess, profile = {}) {
   return null;
 }
 
-// Picks a legal bot move. The character stats decide the style:
-// aggressiveness weights checks and activity, tradePreference weights captures,
-// tacticalSharpness weights promotion/castling/hanging-piece awareness and blunderRate adds mistakes.
+export function difficultyEngineOptions(difficulty = 'medium') {
+  if (difficulty === 'easy') return { depth: 5, multiPV: 6, movetime: 350, timeoutMs: 3500 };
+  if (difficulty === 'hard') return { depth: 11, multiPV: 5, movetime: 1100, timeoutMs: 5500 };
+  return { depth: 8, multiPV: 5, movetime: 650, timeoutMs: 4500 };
+}
+
+function matchLegalMove(legal, candidate) {
+  if (!candidate) return null;
+  if (candidate.from && candidate.to) {
+    const promo = candidate.promotion || '';
+    const byCoords = legal.find((m) => m.from === candidate.from && m.to === candidate.to && (m.promotion || '') === promo);
+    if (byCoords) return byCoords;
+  }
+  if (typeof candidate.uci === 'string' && candidate.uci.length >= 4) {
+    const from = candidate.uci.slice(0, 2);
+    const to = candidate.uci.slice(2, 4);
+    const promo = candidate.uci[4] || '';
+    const byUci = legal.find((m) => m.from === from && m.to === to && (m.promotion || '') === promo);
+    if (byUci) return byUci;
+  }
+  if (candidate.san) {
+    return legal.find((m) => m.san === candidate.san) || null;
+  }
+  return null;
+}
+
+// Hybrid Stockfish + Character DNA move selector.
+// Uses true engine MultiPV evaluations to stay tactically sound, then re-weights close
+// candidates using the character's aggressiveness, trade preference, sharpness and blunder rate.
+export function chooseBotMoveFromCandidates(
+  chess,
+  profile = {},
+  candidates = [],
+  { random = Math.random, difficulty = 'medium' } = {}
+) {
+  const legal = chess.moves({ verbose: true });
+  if (!legal.length) return null;
+
+  const book = findBookMove(chess, profile);
+  if (book && random() < 0.85) {
+    return { ...book, botScore: 10, source: 'pgn-book' };
+  }
+
+  const mapped = [];
+  const seen = new Set();
+  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+    const move = matchLegalMove(legal, candidate);
+    if (!move) continue;
+    const key = `${move.from}-${move.to}-${move.promotion || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const cp = typeof candidate.cp === 'number' && Number.isFinite(candidate.cp)
+      ? candidate.cp
+      : Math.round((Number(candidate.score) || 0) * 100);
+    mapped.push({ move, cp, mate: candidate.mate ?? null });
+  }
+
+  if (!mapped.length) {
+    return chooseBotMove(chess, profile, { random });
+  }
+
+  const stats = profile.stats || {};
+  const aggression = clamp01(stats.aggressiveness);
+  const trade = clamp01(stats.tradePreference);
+  const sharpness = clamp01(stats.tacticalSharpness);
+  const blunder = clamp01(stats.blunderRate, 0.05);
+
+  const settings = difficulty === 'easy'
+    ? { blunderChance: Math.min(0.45, blunder * 2.0 + 0.14), styleScale: 1.2, maxDropCp: 260 }
+    : difficulty === 'hard'
+      ? { blunderChance: Math.min(0.06, blunder * 0.22), styleScale: 0.7, maxDropCp: 50 }
+      : { blunderChance: Math.min(0.28, blunder * 0.85), styleScale: 1.0, maxDropCp: 130 };
+
+  const bestCp = Math.max(...mapped.map((entry) => entry.cp));
+
+  const scored = mapped.map((entry) => {
+    const { move, cp } = entry;
+    const isCheck = move.san.includes('+') || move.san.includes('#');
+    const isCapture = Boolean(move.captured);
+    const isCastle = move.san === 'O-O' || move.san === 'O-O-O';
+    let styleBonus = 0;
+
+    if (isCheck) styleBonus += 0.16 + aggression * 0.48;
+    if (isCapture) {
+      styleBonus += trade >= 0.5 ? (trade - 0.35) * 0.65 : -(0.5 - trade) * 0.35;
+    }
+    if (move.promotion) styleBonus += 0.45;
+    if (isCastle) styleBonus += 0.12 + (1 - aggression) * 0.26;
+    styleBonus += centerScore(move.to) * aggression * 0.25;
+    if (move.flags.includes('e')) styleBonus += 0.2;
+    if (book && move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || '')) {
+      styleBonus += 0.6;
+    }
+
+    const hybridScore = (cp / 100) + styleBonus * settings.styleScale;
+    return { ...entry, hybridScore: Number(hybridScore.toFixed(2)) };
+  }).sort((a, b) => b.cp - a.cp);
+
+  // Forced mate: always play it on hard/medium (unless an easy blunder triggers).
+  if (bestCp >= 9000 && difficulty !== 'easy') {
+    const mateEntry = scored[0];
+    return { ...mateEntry.move, botScore: mateEntry.hybridScore, engineCp: mateEntry.cp, source: 'stockfish+dna' };
+  }
+
+  // Human-like blunder roll: pick one of the lower-ranked Stockfish candidates.
+  if (scored.length > 1 && random() < settings.blunderChance) {
+    const idx = 1 + Math.floor(random() * (scored.length - 1));
+    const blunderEntry = scored[Math.min(idx, scored.length - 1)];
+    return { ...blunderEntry.move, botScore: blunderEntry.hybridScore, engineCp: blunderEntry.cp, source: 'stockfish+dna' };
+  }
+
+  // Keep only tactically viable moves within the difficulty's cp tolerance, then let DNA style win.
+  const viable = scored
+    .filter((entry) => bestCp - entry.cp <= settings.maxDropCp)
+    .sort((a, b) => b.hybridScore - a.hybridScore || b.cp - a.cp);
+
+  const pool = viable.length ? viable : scored;
+  const topN = (difficulty === 'hard' || sharpness >= 0.72) ? 1 : Math.min(pool.length, 2);
+  const chosen = pool[Math.min(topN - 1, Math.floor(random() * topN))];
+  return { ...chosen.move, botScore: chosen.hybridScore, engineCp: chosen.cp, source: 'stockfish+dna' };
+}
+
+// Local synchronous fallback move selector (used when Stockfish WASM is unavailable).
 export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}) {
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
