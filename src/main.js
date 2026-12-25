@@ -3,7 +3,7 @@ import { fillDialogueEnglish, getDefaultCharacter, listDefaultCharacters } from 
 import { analyzePgn, analyzePositionProfile } from './lib/analyzer.js';
 import { avatarSvg } from './lib/avatar.js';
 import { botAdvantage, chooseBotMove, chooseBotMoveFromCandidates, computeGameMood, difficultyEngineOptions, findBookMove, playstyleLabel, staticEvalWhite } from './lib/bot.js';
-import { coachLine, gradeMove } from './lib/coach.js';
+import { coachLine, gradeMove, gradeStockfishMove, summarizeGameReview } from './lib/coach.js';
 import { analyzePosition, analyzeWithStockfish, cancelLowPriorityAnalysis, getEngineStatus, subscribeEngineStatus, warmupStockfish } from './lib/engine.js';
 import { detectMoveEvents } from './lib/events.js';
 import { PERSONALITIES, TRIGGERS, createDialogueManager, derivePersonality, dialogueText, humanizeTrigger, moodClass, moodLabel, normalizeDialogueTrigger, normalizeTriggerText, personalityLabel, resolveTrigger } from './lib/dialogue.js';
@@ -100,6 +100,10 @@ const state = {
   engineStatus: getEngineStatus(),
   gameEpoch: 0,
   evalToken: 0,
+  reviewToken: 0,
+  gameReview: null,
+  lastCoachEntry: null,
+  pendingSlide: null,
   opening: 'Unclassified opening',
   pgnSummary: null,
   previewDialogue: null,
@@ -607,17 +611,17 @@ function pushDialogue(trigger, extra = {}, force = false) {
   return chosen;
 }
 
-function pushCoach(graded, move) {
+function pushCoach(graded, move, { bestMove = '' } = {}) {
   if (!state.coachMode) return null;
   const entry = {
-    id: `coach-${Date.now()}`,
+    id: `coach-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     trigger: 'coach',
     coach: true,
     grade: graded.grade,
     mood: state.gameMood,
     personality: 'calm',
     moveNumber: moveNumber(),
-    rendered: coachLine(graded.grade, { last_move: move?.san || '—', name: state.profile.name })
+    rendered: coachLine(graded.grade, { last_move: move?.san || '—', name: state.profile.name, bestMove })
   };
   state.chat.push(entry);
   if (state.chat.length > 8) state.chat.shift();
@@ -625,8 +629,161 @@ function pushCoach(graded, move) {
   return entry;
 }
 
+function refineCoachWithStockfish(postAnalysis, postFen) {
+  const pending = state.lastCoachEntry;
+  if (!pending || pending.postFen !== postFen || !postAnalysis || postAnalysis.engine !== 'stockfish.js-wasm') return;
+  state.lastCoachEntry = null;
+  const evalAfterWhite = postAnalysis.fen && new Chess(postAnalysis.fen).turn() === 'w'
+    ? postAnalysis.evalCp
+    : -postAnalysis.evalCp;
+  const graded = gradeStockfishMove({
+    evalBeforeWhite: pending.evalBeforeWhite,
+    evalAfterWhite,
+    playedSan: pending.playedSan,
+    bestSan: pending.bestSan,
+    color: pending.color
+  });
+  state.lastGrade = graded.grade;
+  state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
+  const refinedText = coachLine(graded.grade, {
+    last_move: pending.playedSan,
+    name: state.profile.name,
+    bestMove: pending.bestSan
+  });
+  const target = state.chat.find((item) => item.id === pending.entryId);
+  if (target) {
+    target.grade = graded.grade;
+    target.rendered = refinedText;
+  }
+  if (state.bubble?.coach && state.bubble.rendered !== refinedText) {
+    state.bubble.grade = graded.grade;
+    state.bubble.rendered = refinedText;
+  }
+  render();
+}
+
+function movesReviewKey() {
+  return state.moves.map((m) => m.san).join(' ');
+}
+
+function cancelGameReview() {
+  state.reviewToken += 1;
+  if (state.gameReview) {
+    state.gameReview.busy = false;
+    state.gameReview.cancelled = true;
+  }
+  render();
+}
+
+async function runFullStockfishReview() {
+  if (!state.moves.length) return;
+  const key = movesReviewKey();
+  const epoch = state.gameEpoch;
+  const token = ++state.reviewToken;
+  const history = state.moves.slice();
+  const total = history.length;
+
+  state.gameReview = {
+    key,
+    busy: true,
+    progress: 0,
+    total,
+    engine: 'stockfish.js-wasm',
+    rows: [],
+    summary: null,
+    cancelled: false
+  };
+  render();
+
+  const replay = new Chess();
+  let usedStockfish = false;
+
+  const evalForChess = async (position) => {
+    if (position.isGameOver()) {
+      const cpWhite = position.isCheckmate() ? (position.turn() === 'w' ? -10000 : 10000) : 0;
+      return { evalWhite: cpWhite, bestMove: '—', engine: 'stockfish.js-wasm' };
+    }
+    try {
+      const res = await analyzeWithStockfish(position, {
+        depth: 9,
+        multiPV: 1,
+        movetime: 240,
+        timeoutMs: 2600,
+        priority: 'high'
+      });
+      usedStockfish = true;
+      const evalWhite = position.turn() === 'w' ? res.evalCp : -res.evalCp;
+      return { evalWhite, bestMove: res.bestMove || '—', engine: res.engine };
+    } catch {
+      const local = analyzePosition(position);
+      return {
+        evalWhite: staticEvalWhite(position),
+        bestMove: local.bestMove || '—',
+        engine: 'local-fallback'
+      };
+    }
+  };
+
+  let before = await evalForChess(replay);
+  const rows = [];
+
+  for (let i = 0; i < total; i += 1) {
+    if (epoch !== state.gameEpoch || token !== state.reviewToken) return;
+    const move = history[i];
+    try {
+      replay.move({ from: move.from, to: move.to, promotion: move.promotion || 'q' });
+    } catch {
+      break;
+    }
+    const after = await evalForChess(replay);
+    if (epoch !== state.gameEpoch || token !== state.reviewToken) return;
+
+    const graded = gradeStockfishMove({
+      evalBeforeWhite: before.evalWhite,
+      evalAfterWhite: after.evalWhite,
+      playedSan: move.san,
+      bestSan: before.bestMove,
+      color: move.color
+    });
+
+    rows.push({
+      i,
+      san: move.san,
+      color: move.color,
+      grade: graded.grade,
+      accuracy: graded.accuracy,
+      cpLoss: graded.cpLoss,
+      bestMove: before.bestMove,
+      evalBefore: before.evalWhite,
+      evalAfter: after.evalWhite
+    });
+
+    state.gameReview = {
+      key,
+      busy: i + 1 < total,
+      progress: i + 1,
+      total,
+      engine: usedStockfish ? 'stockfish.js-wasm' : 'local-fallback',
+      rows: rows.slice(),
+      summary: summarizeGameReview(rows),
+      cancelled: false
+    };
+    before = after;
+    render();
+  }
+
+  if (epoch !== state.gameEpoch || token !== state.reviewToken) return;
+  state.gameReview.busy = false;
+  state.repoStatus = usedStockfish ? t('analysis.doneStockfish') : t('analysis.doneFallback');
+  render();
+}
+
 function resetGame({ speak = true } = {}) {
   state.gameEpoch += 1;
+  state.reviewToken += 1;
+  state.gameReview = null;
+  state.lastCoachEntry = null;
+  state.pendingSlide = null;
   cancelLowPriorityAnalysis();
   state.playerSide = resolvePlayerSide(state.sidePref);
   state.flipped = state.playerSide === 'b';
@@ -680,6 +837,10 @@ function undoMove() {
   state.opening = currentOpening();
   state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
   state.gameEpoch += 1;
+  state.reviewToken += 1;
+  state.gameReview = null;
+  state.lastCoachEntry = null;
+  state.pendingSlide = null;
   cancelLowPriorityAnalysis();
   state.gameOverRecorded = false;
   state.clock.timeoutWinner = null;
@@ -776,6 +937,10 @@ function loadGame(id) {
   const entry = state.savedGames.find((g) => g.id === id);
   if (!entry) return;
   state.gameEpoch += 1;
+  state.reviewToken += 1;
+  state.gameReview = null;
+  state.lastCoachEntry = null;
+  state.pendingSlide = null;
   cancelLowPriorityAnalysis();
   stopClock();
   state.chess = new Chess();
@@ -892,23 +1057,36 @@ async function cloudSignOut() {
   render();
 }
 
-function afterMove(move, { evalBefore = null, thinkMs = null } = {}) {
+function afterMove(move, { evalBefore = null, thinkMs = null, sfBeforeWhite = null, sfBestSan = '', skipSlide = false } = {}) {
   const before = evalBefore == null ? staticEvalWhite(state.chess) : evalBefore;
   state.lastMove = move;
   state.viewPly = null;
+  state.gameReview = null;
+  state.reviewToken += 1;
+  state.pendingSlide = skipSlide ? null : { from: move.from, to: move.to };
   sound(soundForMove(move));
   state.moves = state.chess.history({ verbose: true });
   state.analysis = analyzePosition(state.chess);
   state.opening = currentOpening();
   const afterEval = staticEvalWhite(state.chess);
-  // Coach mode grades the player's own moves from their color's POV.
+  // Coach mode grades the player's own moves immediately, then refines with Stockfish once available.
   if (move.color === state.playerSide) {
     const graded = state.playerSide === 'w'
       ? gradeMove(before, afterEval)
       : gradeMove(-before, -afterEval);
     state.lastGrade = graded.grade;
     state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
-    pushCoach(graded, move);
+    const entry = pushCoach(graded, move, { bestMove: sfBestSan });
+    state.lastCoachEntry = (entry && sfBeforeWhite != null)
+      ? {
+          entryId: entry.id,
+          postFen: state.chess.fen(),
+          evalBeforeWhite: sfBeforeWhite,
+          bestSan: sfBestSan,
+          playedSan: move.san,
+          color: move.color
+        }
+      : null;
   } else {
     state.gameMood = computeGameMood({ chess: state.chess, profile: state.profile, lastGrade: state.lastGrade, botColor: botSide() });
   }
@@ -1013,6 +1191,7 @@ function scheduleBotMove() {
   analyzeWithStockfish(state.chess, engineOpts)
     .then((analysis) => {
       if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      refineCoachWithStockfish(analysis, fen);
       const candidate = chooseBotMoveFromCandidates(state.chess, profile, analysis.candidates, { difficulty });
       const wait = Math.max(0, 260 - (Date.now() - startedAt));
       window.setTimeout(() => applyCandidate(candidate), wait);
@@ -1025,8 +1204,14 @@ function scheduleBotMove() {
     });
 }
 
-function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkMs = null } = {}) {
+function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkMs = null, skipSlide = false } = {}) {
   try {
+    const preFen = state.chess.fen();
+    const hasSfBefore = state.analysis?.engine === 'stockfish.js-wasm' && state.analysis.fen === preFen;
+    const sfBeforeWhite = hasSfBefore
+      ? (state.chess.turn() === 'w' ? state.analysis.evalCp : -state.analysis.evalCp)
+      : null;
+    const sfBestSan = hasSfBefore ? (state.analysis.bestMove || '') : '';
     const before = evalBefore == null ? staticEvalWhite(state.chess) : evalBefore;
     const now = Date.now();
     const move = state.chess.move({ from, to, promotion });
@@ -1034,7 +1219,7 @@ function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkM
     state.selectedSquare = null;
     state.pendingPromotion = null;
     state.hint = null;
-    afterMove(move, { evalBefore: before, thinkMs });
+    afterMove(move, { evalBefore: before, thinkMs, sfBeforeWhite, sfBestSan, skipSlide });
   } catch {
     state.selectedSquare = null;
     state.pendingPromotion = null;
@@ -1042,35 +1227,38 @@ function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkM
   }
 }
 
-function tryMove(square) {
+function tryMove(square, { fromSquare = null, skipSlide = false } = {}) {
   if (state.botThinking || isViewingHistory() || state.chess.turn() !== state.playerSide || state.clock.timeoutWinner || state.pendingPromotion) return;
+  const origin = fromSquare || state.selectedSquare;
   const piece = state.chess.get(square);
-  if (!state.selectedSquare) {
-    if (piece?.color === state.chess.turn()) state.selectedSquare = square;
-    render();
+  if (!origin) {
+    if (piece?.color === state.chess.turn()) {
+      state.selectedSquare = square;
+      updateBoardOnly();
+    }
     return;
   }
-  if (piece?.color === state.chess.turn()) {
-    state.selectedSquare = square;
-    render();
+  if (!fromSquare && piece?.color === state.chess.turn()) {
+    state.selectedSquare = state.selectedSquare === square ? null : square;
+    updateBoardOnly();
     return;
   }
-  const legalFromSelected = state.chess.moves({ square: state.selectedSquare, verbose: true });
+  const legalFromSelected = state.chess.moves({ square: origin, verbose: true });
   const matching = legalFromSelected.filter((m) => m.to === square);
   if (!matching.length) {
     state.selectedSquare = null;
-    render();
+    updateBoardOnly();
     return;
   }
   const evalBefore = staticEvalWhite(state.chess);
   const now = Date.now();
   const thinkMs = state.lastPlayerMoveAt == null ? null : now - state.lastPlayerMoveAt;
   if (matching.some((m) => m.promotion)) {
-    state.pendingPromotion = { from: state.selectedSquare, to: square, evalBefore, thinkMs };
+    state.pendingPromotion = { from: origin, to: square, evalBefore, thinkMs, skipSlide };
     render();
     return;
   }
-  commitPlayerMove(state.selectedSquare, square, 'q', { evalBefore, thinkMs });
+  commitPlayerMove(origin, square, 'q', { evalBefore, thinkMs, skipSlide });
 }
 
 function legalTargets() {
@@ -1336,34 +1524,71 @@ function renderUpdateToast() {
   return `<div class="update-toast" role="status" aria-live="polite"><span>${t('update.ready')}</span><button type="button" class="primary-button" data-action="reload-app">${t('update.reload')}</button></div>`;
 }
 
+function gradeDisplay(grade) {
+  if (!grade || grade === '—') return '—';
+  const key = `grade.${grade}`;
+  const label = t(key);
+  return label === key ? grade : label;
+}
+
+function renderReviewSummary(review) {
+  if (!review?.summary) return '';
+  const { whiteAccuracy, blackAccuracy, counts } = review.summary;
+  const sideCard = (label, acc, c) => `<div class="review-side-card">
+    <div class="review-side-head"><span>${escapeHtml(label)}</span><strong>${acc == null ? '—' : `${acc}%`}</strong></div>
+    <div class="stat-bar"><span style="width:${acc ?? 0}%"></span></div>
+    <div class="review-counts">
+      <span class="rc-best">${t('grade.best')}: ${c.best}</span>
+      <span class="rc-inacc">${t('grade.inaccuracy')}: ${c.inaccuracy}</span>
+      <span class="rc-mist">${t('grade.mistake')}: ${c.mistake}</span>
+      <span class="rc-blund">${t('grade.blunder')}: ${c.blunder}</span>
+    </div>
+  </div>`;
+  const whiteName = state.playerSide === 'w' ? `${t('clock.white')} (${t('match.you')})` : `${t('clock.white')} (${state.profile.name})`;
+  const blackName = state.playerSide === 'b' ? `${t('clock.black')} (${t('match.you')})` : `${t('clock.black')} (${state.profile.name})`;
+  return `<div class="review-summary">${sideCard(whiteName, whiteAccuracy, counts.w)}${sideCard(blackName, blackAccuracy, counts.b)}</div>`;
+}
+
 function renderAnalysis() {
-  // Replay the game and grade each move with the local engine.
-  const chess = new Chess();
-  const rows = [];
-  const history = state.moves.slice();
-  let evalBefore = staticEvalWhite(chess);
-  for (let i = 0; i < history.length; i++) {
-    const move = history[i];
-    const san = move.san;
-    const color = move.color;
-    let bestMove = '—';
-    try {
-      const cand = analyzePosition(chess).candidates?.[0];
-      if (cand) bestMove = cand.san;
-    } catch { /* ignore */ }
-    chess.move(san);
-    const evalAfter = staticEvalWhite(chess);
-    let grade = '—';
-    if (color === state.playerSide) {
-      grade = (state.playerSide === 'w' ? gradeMove(evalBefore, evalAfter) : gradeMove(-evalBefore, -evalAfter)).grade;
+  const key = movesReviewKey();
+  const review = state.gameReview && state.gameReview.key === key ? state.gameReview : null;
+  let rows = review ? review.rows : [];
+  if (!review) {
+    // Quick local preview before the user launches full Stockfish review.
+    const chess = new Chess();
+    const history = state.moves.slice();
+    let evalBefore = staticEvalWhite(chess);
+    rows = [];
+    for (let i = 0; i < history.length; i += 1) {
+      const move = history[i];
+      let bestMove = '—';
+      try {
+        const cand = analyzePosition(chess).candidates?.[0];
+        if (cand) bestMove = cand.san;
+      } catch { /* ignore */ }
+      chess.move(move.san);
+      const evalAfter = staticEvalWhite(chess);
+      const grade = move.color === state.playerSide
+        ? (state.playerSide === 'w' ? gradeMove(evalBefore, evalAfter) : gradeMove(-evalBefore, -evalAfter)).grade
+        : '—';
+      rows.push({ i, san: move.san, color: move.color, grade, bestMove, evalBefore, evalAfter });
+      evalBefore = evalAfter;
     }
-    rows.push({ i, san, color, grade, bestMove, evalBefore, evalAfter });
-    evalBefore = evalAfter;
   }
   const activePly = state.viewPly == null ? state.moves.length : state.viewPly;
   const gradeColor = (g) => g === 'blunder' ? 'var(--red)' : g === 'mistake' ? 'var(--red)' : g === 'inaccuracy' ? 'var(--amber)' : g === 'best' ? 'var(--green)' : 'var(--soft)';
-  return `<section class="inspector-card"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div></div>
-    <div class="move-list analysis-list">${rows.length ? rows.map((r) => `<button type="button" class="analysis-row ${activePly === r.i + 1 ? 'active' : ''}" data-view-ply="${r.i + 1}"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(r.grade)}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></button>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
+  const actionBtn = state.moves.length
+    ? (review?.busy
+      ? `<button type="button" class="ghost-button" data-action="stop-review">${t('analysis.stop')}</button>`
+      : `<button type="button" class="primary-button" data-action="run-review">${t('analysis.runStockfish')}</button>`)
+    : '';
+  const progressBar = review?.busy
+    ? `<div class="review-progress"><div class="review-progress-meta"><span>${t('analysis.running', { done: review.progress, total: review.total })}</span><span class="mono tiny">${Math.round((review.progress / Math.max(1, review.total)) * 100)}%</span></div><div class="stat-bar"><span style="width:${Math.round((review.progress / Math.max(1, review.total)) * 100)}%"></span></div></div>`
+    : (!review && state.moves.length ? `<div class="review-hint">${t('analysis.quickHint')}</div>` : '');
+  return `<section class="inspector-card analysis-inspector"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div><div class="dna-actions">${actionBtn}</div></div>
+    ${progressBar}
+    ${review ? renderReviewSummary(review) : ''}
+    <div class="move-list analysis-list">${rows.length ? rows.map((r) => `<button type="button" class="analysis-row ${activePly === r.i + 1 ? 'active' : ''}" data-view-ply="${r.i + 1}"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(gradeDisplay(r.grade))}</span><span class="analysis-eval mono tiny">${escapeHtml(formatEvalLabel(r.evalAfter ?? 0))}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></button>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
   </section>`;
 }
 
@@ -1391,12 +1616,76 @@ ${state.showSavedGames ? renderSavedGames() : ''}
 ${renderMoveList()}</section><aside class="right-column">${renderChat()}<section class="analysis-card"><div class="card-heading compact"><div><span class="eyebrow">${t('candidates.eyebrow')}</span><h2>${t('candidates.title')}</h2></div><span class="mono tiny">MULTIPV ${state.analysis?.candidates?.length || 0}</span></div>${state.analysis?.candidates?.length ? `<div class="candidate-list">${state.analysis.candidates.slice(0, 4).map((candidate, index) => `<div class="candidate-row"><span class="candidate-rank">0${index + 1}</span><b>${candidate.san}</b><span class="candidate-score">${escapeHtml(formatCandidateScore(candidate))}</span><span class="candidate-source">${candidate.source}</span></div>`).join('')}</div>` : `<div class="move-empty">${t('candidates.empty')}</div>`}</section></aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${state.tab === 'dna' ? renderDNA() : state.tab === 'studio' ? renderDialogueStudio() : renderAnalysis()}</div></main></div>${renderUpdateToast()}`;
 }
 
+function updateBoardOnly() {
+  const boardEl = app.querySelector('.chess-board');
+  if (!boardEl) {
+    render();
+    return;
+  }
+  boardEl.innerHTML = boardMarkup();
+}
+
+function playPieceSlide(slide) {
+  if (!slide?.from || !slide?.to) return;
+  const fromEl = app.querySelector(`.board-square[data-square="${slide.from}"]`);
+  const toEl = app.querySelector(`.board-square[data-square="${slide.to}"]`);
+  const pieceEl = toEl?.querySelector('.piece');
+  if (!fromEl || !toEl || !pieceEl) return;
+  const fromRect = fromEl.getBoundingClientRect();
+  const toRect = toEl.getBoundingClientRect();
+  const dx = fromRect.left - toRect.left;
+  const dy = fromRect.top - toRect.top;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+  pieceEl.style.transition = 'none';
+  pieceEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+  pieceEl.style.zIndex = '6';
+  void pieceEl.offsetWidth;
+  pieceEl.style.transition = 'transform 185ms cubic-bezier(0.22, 1, 0.36, 1)';
+  pieceEl.style.transform = 'translate3d(0, 0, 0)';
+  window.setTimeout(() => {
+    if (pieceEl.isConnected) {
+      pieceEl.style.transition = '';
+      pieceEl.style.transform = '';
+      pieceEl.style.zIndex = '';
+    }
+  }, 210);
+}
+
+function captureScrollState() {
+  const selectors = ['.chat-feed', '.move-list', '.analysis-list', '.dialogue-list', '.sidebar'];
+  const saved = {};
+  for (const sel of selectors) {
+    const el = app.querySelector(sel);
+    if (!el) continue;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    saved[sel] = { top: el.scrollTop, atBottom };
+  }
+  return saved;
+}
+
+function restoreScrollState(saved) {
+  for (const [sel, info] of Object.entries(saved)) {
+    const el = app.querySelector(sel);
+    if (!el) continue;
+    if ((sel === '.chat-feed' || sel === '.move-list') && info.atBottom) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTop = info.top;
+    }
+  }
+}
+
 function render() {
+  const scrolls = captureScrollState();
+  const slide = state.pendingSlide;
+  state.pendingSlide = null;
   document.documentElement.lang = lang();
   document.documentElement.classList.toggle('mono-theme', !state.colorTheme);
   document.body.classList.toggle('drawer-open', Boolean(state.drawerOpen));
   document.title = t('app.title');
   app.innerHTML = renderMain();
+  restoreScrollState(scrolls);
+  if (slide) playPieceSlide(slide);
 }
 
 function hydrateCharacter(id, { keepGame = false } = {}) {
@@ -1482,11 +1771,17 @@ function handleCharacterImport(file) {
   reader.readAsText(file);
 }
 
+let suppressNextClick = false;
+
 app.addEventListener('click', (event) => {
+  if (suppressNextClick) {
+    suppressNextClick = false;
+    return;
+  }
   const promoteType = event.target.closest('[data-promote]')?.dataset.promote;
   if (promoteType && state.pendingPromotion) {
-    const { from, to, evalBefore, thinkMs } = state.pendingPromotion;
-    commitPlayerMove(from, to, promoteType, { evalBefore, thinkMs });
+    const { from, to, evalBefore, thinkMs, skipSlide } = state.pendingPromotion;
+    commitPlayerMove(from, to, promoteType, { evalBefore, thinkMs, skipSlide });
     return;
   }
   const replayCmd = event.target.closest('[data-replay]')?.dataset.replay;
@@ -1591,6 +1886,8 @@ app.addEventListener('click', (event) => {
   if (action === 'toggle-drawer') { state.drawerOpen = !state.drawerOpen; render(); return; }
   if (action === 'close-drawer') { state.drawerOpen = false; render(); return; }
   if (action === 'cancel-promotion') { state.pendingPromotion = null; state.selectedSquare = null; render(); return; }
+  if (action === 'run-review') { runFullStockfishReview(); return; }
+  if (action === 'stop-review') { cancelGameReview(); return; }
   if (action === 'cancel-char-manage') { state.renamingCharacterId = null; state.confirmDeleteId = null; render(); return; }
   if (action === 'set-side') {
     const side = event.target.closest('[data-side]')?.dataset.side;
@@ -1880,6 +2177,112 @@ app.addEventListener('submit', (event) => {
     text
   };
   render();
+});
+
+
+// Touch & mouse Drag-and-Drop using Pointer Events (falls back cleanly to tap-to-move under 6px).
+let dragState = null;
+
+function cleanupDrag() {
+  if (!dragState) return;
+  if (dragState.ghost?.isConnected) dragState.ghost.remove();
+  if (dragState.overEl) dragState.overEl.classList.remove('drag-over');
+  app.querySelector('.board-square.dragging-source')?.classList.remove('dragging-source');
+  dragState = null;
+}
+
+function positionGhost(ghost, clientX, clientY, size, isTouch) {
+  const liftY = isTouch ? -Math.round(size * 0.45) : 0;
+  const x = clientX - size / 2;
+  const y = clientY - size / 2 + liftY;
+  ghost.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+}
+
+app.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 && event.pointerType === 'mouse') return;
+  if (state.botThinking || isViewingHistory() || state.clock.timeoutWinner || state.pendingPromotion) return;
+  if (state.chess.turn() !== state.playerSide) return;
+  const sqBtn = event.target.closest('.board-square[data-square]');
+  if (!sqBtn) return;
+  const from = sqBtn.dataset.square;
+  const piece = state.chess.get(from);
+  if (!piece || piece.color !== state.playerSide) return;
+  cleanupDrag();
+  const rect = sqBtn.getBoundingClientRect();
+  dragState = {
+    from,
+    piece,
+    pointerId: event.pointerId,
+    isTouch: event.pointerType === 'touch',
+    startX: event.clientX,
+    startY: event.clientY,
+    size: Math.round(rect.width * 1.14),
+    dragging: false,
+    ghost: null,
+    overEl: null,
+    overSquare: null
+  };
+});
+
+window.addEventListener('pointermove', (event) => {
+  if (!dragState || event.pointerId !== dragState.pointerId) return;
+  const dx = event.clientX - dragState.startX;
+  const dy = event.clientY - dragState.startY;
+  if (!dragState.dragging) {
+    if (Math.hypot(dx, dy) < 6) return;
+    dragState.dragging = true;
+    state.selectedSquare = dragState.from;
+    updateBoardOnly();
+    const originEl = app.querySelector(`.board-square[data-square="${dragState.from}"]`);
+    if (originEl) originEl.classList.add('dragging-source');
+    const ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.style.width = `${dragState.size}px`;
+    ghost.style.height = `${dragState.size}px`;
+    ghost.innerHTML = pieceSvg(dragState.piece.color, dragState.piece.type);
+    document.body.appendChild(ghost);
+    dragState.ghost = ghost;
+  }
+  event.preventDefault();
+  positionGhost(dragState.ghost, event.clientX, event.clientY, dragState.size, dragState.isTouch);
+  const hitY = dragState.isTouch ? event.clientY - Math.round(dragState.size * 0.25) : event.clientY;
+  const hit = document.elementFromPoint(event.clientX, hitY)?.closest?.('.board-square[data-square]') || null;
+  if (dragState.overEl !== hit) {
+    if (dragState.overEl) dragState.overEl.classList.remove('drag-over');
+    dragState.overEl = hit;
+    dragState.overSquare = hit?.dataset.square || null;
+    if (hit) hit.classList.add('drag-over');
+  }
+}, { passive: false });
+
+window.addEventListener('pointerup', (event) => {
+  if (!dragState || event.pointerId !== dragState.pointerId) return;
+  const current = dragState;
+  cleanupDrag();
+  if (!current.dragging) return;
+  suppressNextClick = true;
+  window.setTimeout(() => { suppressNextClick = false; }, 0);
+  const targetSquare = current.overSquare;
+  if (targetSquare && targetSquare !== current.from) {
+    tryMove(targetSquare, { fromSquare: current.from, skipSlide: true });
+    return;
+  }
+  if (targetSquare === current.from) {
+    state.selectedSquare = current.from;
+  } else {
+    state.selectedSquare = null;
+  }
+  updateBoardOnly();
+});
+
+window.addEventListener('pointercancel', () => {
+  if (!dragState) return;
+  const wasDragging = dragState.dragging;
+  cleanupDrag();
+  if (wasDragging) {
+    state.selectedSquare = null;
+    updateBoardOnly();
+  }
 });
 
 subscribeEngineStatus((next) => {

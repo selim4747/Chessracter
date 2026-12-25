@@ -493,3 +493,33 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 button.analysis-row { width: 100%; border: 0; border-top: 1px solid rgba(38, 48, 58, .7); background: transparent; text-align: left; cursor: pointer; transition: .14s; }
 button.analysis-row:hover { background: rgba(255, 255, 255, .04); }
 button.analysis-row.active { background: color-mix(in srgb, var(--amber) 14%, transparent); }
+
+/* Drag-and-Drop & Smooth Board Interaction */
+.chess-board { touch-action: none; user-select: none; -webkit-user-select: none; }
+.board-square.dragging-source .piece { opacity: .22; }
+.board-square.drag-over { box-shadow: inset 0 0 0 3px var(--amber), inset 0 0 18px rgba(244, 184, 96, .28); z-index: 4; }
+.drag-ghost { position: fixed; top: 0; left: 0; pointer-events: none; z-index: 120; will-change: transform; filter: drop-shadow(0 10px 16px rgba(0, 0, 0, .55)); }
+.drag-ghost svg { width: 100%; height: 100%; display: block; }
+
+/* Full Stockfish Game Review & Accuracy Summary */
+.review-hint { margin: 0 18px 12px; padding: 10px 12px; border: 1px dashed #34424b; border-radius: 8px; background: rgba(139, 188, 200, .05); color: var(--soft); font-size: 11px; line-height: 1.45; }
+.review-progress { margin: 0 18px 14px; display: flex; flex-direction: column; gap: 6px; }
+.review-progress-meta { display: flex; justify-content: space-between; align-items: center; color: var(--soft); font-size: 11px; }
+.review-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 18px 14px; }
+.review-side-card { border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .025); padding: 11px 12px; display: flex; flex-direction: column; gap: 7px; }
+.review-side-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11px; color: var(--soft); }
+.review-side-head strong { font: 700 18px 'IBM Plex Mono', monospace; color: var(--amber); }
+.review-counts { display: flex; flex-wrap: wrap; gap: 6px; font: 9px 'IBM Plex Mono', monospace; text-transform: uppercase; letter-spacing: .04em; }
+.review-counts .rc-best { color: var(--green); }
+.review-counts .rc-inacc { color: var(--amber); }
+.review-counts .rc-mist { color: #e29578; }
+.review-counts .rc-blund { color: var(--red); }
+
+.analysis-row { grid-template-columns: 34px 62px 86px 56px minmax(0, 1fr); }
+.analysis-eval { color: #9cadb7; text-align: right; }
+
+@media (max-width: 640px) {
+  .review-summary { grid-template-columns: 1fr; margin: 0 12px 12px; }
+  .review-hint, .review-progress { margin: 0 12px 12px; }
+  .analysis-row { grid-template-columns: 28px 50px 72px 46px minmax(0, 1fr); gap: 4px; font-size: 10.5px; }
+}

@@ -324,7 +324,19 @@ const DICT = {
     'replay.next': 'Sonraki hamle',
     'replay.live': 'Canlı konuma dön',
     'replay.banner': 'Geçmiş inceleniyor · yarım hamle {ply}/{total}',
-    'replay.returnLive': 'Canlıya dön'
+    'replay.returnLive': 'Canlıya dön',
+    'analysis.runStockfish': 'Stockfish ile tam analiz',
+    'analysis.stop': 'Analizi durdur',
+    'analysis.running': 'Stockfish inceliyor ({done}/{total})…',
+    'analysis.accuracy': 'Doğruluk',
+    'analysis.quickHint': 'Hızlı sezgisel önizleme. Gerçek doğruluk yüzdesi ve taktik raporu için Stockfish tam analizini başlat.',
+    'analysis.doneStockfish': 'Stockfish WASM tam analizi tamamlandı',
+    'analysis.doneFallback': 'Yerel sezgisel analiz tamamlandı',
+    'grade.best': 'en iyi',
+    'grade.good': 'iyi',
+    'grade.inaccuracy': 'kusur',
+    'grade.mistake': 'hata',
+    'grade.blunder': 'vahim'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -648,7 +660,19 @@ const DICT = {
     'replay.next': 'Next move',
     'replay.live': 'Return to live',
     'replay.banner': 'Viewing history · ply {ply}/{total}',
-    'replay.returnLive': 'Back to live'
+    'replay.returnLive': 'Back to live',
+    'analysis.runStockfish': 'Full Stockfish review',
+    'analysis.stop': 'Stop review',
+    'analysis.running': 'Stockfish reviewing ({done}/{total})…',
+    'analysis.accuracy': 'Accuracy',
+    'analysis.quickHint': 'Quick heuristic preview. Run full Stockfish review for true accuracy scores and tactical grades.',
+    'analysis.doneStockfish': 'Full Stockfish WASM review complete',
+    'analysis.doneFallback': 'Local heuristic review complete',
+    'grade.best': 'best',
+    'grade.good': 'good',
+    'grade.inaccuracy': 'inaccuracy',
+    'grade.mistake': 'mistake',
+    'grade.blunder': 'blunder'
   }
 };
 

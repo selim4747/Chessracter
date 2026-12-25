@@ -159,3 +159,41 @@ test('detectMoveEvents supports playing as Black (bot as White)', async () => {
   });
   assert.ok(selfBlunderEvents.some((e) => e.trigger === 'blunder_self'));
 });
+
+test('gradeStockfishMove and summarizeGameReview compute accurate grades and accuracy %', async () => {
+  const { gradeStockfishMove, summarizeGameReview, coachLine } = await import('../src/lib/coach.js');
+  const { setLanguage } = await import('../src/lib/i18n.js');
+
+  const exact = gradeStockfishMove({ evalBeforeWhite: 40, evalAfterWhite: 30, playedSan: 'Nf3', bestSan: 'Nf3', color: 'w' });
+  assert.equal(exact.grade, 'best');
+  assert.equal(exact.accuracy, 100);
+
+  const whiteBlunder = gradeStockfishMove({ evalBeforeWhite: 120, evalAfterWhite: -380, playedSan: 'Qh5', bestSan: 'Be2', color: 'w' });
+  assert.equal(whiteBlunder.grade, 'blunder');
+  assert.ok(whiteBlunder.cpLoss >= 450);
+  assert.ok(whiteBlunder.accuracy < 30);
+
+  const blackBlunder = gradeStockfishMove({ evalBeforeWhite: -50, evalAfterWhite: 450, playedSan: 'f6', bestSan: 'Nf6', color: 'b' });
+  assert.equal(blackBlunder.grade, 'blunder');
+  assert.ok(blackBlunder.cpLoss >= 450);
+
+  const blackGood = gradeStockfishMove({ evalBeforeWhite: 20, evalAfterWhite: 45, playedSan: 'd6', bestSan: 'e6', color: 'b' });
+  assert.ok(['best', 'good'].includes(blackGood.grade));
+
+  const summary = summarizeGameReview([
+    { color: 'w', ...exact },
+    { color: 'b', ...blackGood },
+    { color: 'w', ...whiteBlunder },
+    { color: 'b', ...blackBlunder }
+  ]);
+  assert.equal(summary.counts.w.best, 1);
+  assert.equal(summary.counts.w.blunder, 1);
+  assert.equal(summary.counts.b.blunder, 1);
+  assert.ok(summary.whiteAccuracy > 0 && summary.whiteAccuracy < 100);
+  assert.ok(summary.blackAccuracy > 0 && summary.blackAccuracy < 100);
+
+  setLanguage('en');
+  assert.match(coachLine('blunder', { last_move: 'Qh5', name: 'Vera', bestMove: 'Be2' }), /best: Be2/);
+  setLanguage('tr');
+  assert.match(coachLine('blunder', { last_move: 'Qh5', name: 'Vera', bestMove: 'Be2' }), /en iyi: Be2/);
+});
