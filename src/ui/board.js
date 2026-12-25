@@ -1,0 +1,165 @@
+import { avatarSvg } from '../lib/avatar.js';
+import { moodClass, moodLabel } from '../lib/dialogue.js';
+import { t } from '../lib/i18n.js';
+import { pieceSvg } from '../lib/pieces.js';
+import {
+  BOARD_THEMES,
+  escapeHtml,
+  evalWhitePercent,
+  formatEvalLabel,
+  formatGameDate,
+  formatMs,
+  pieceName
+} from './helpers.js';
+
+export function boardMarkup({
+  displayChess,
+  viewing,
+  legal,
+  selectedSquare,
+  displayLastMove,
+  hint,
+  flipped
+}) {
+  const board = displayChess.board();
+  const hintFrom = viewing ? null : hint?.from;
+  const hintTo = viewing ? null : hint?.to;
+  const inCheck = displayChess.inCheck();
+  const turn = displayChess.turn();
+  const cells = [];
+
+  for (let visualRow = 0; visualRow < 8; visualRow += 1) {
+    for (let visualCol = 0; visualCol < 8; visualCol += 1) {
+      const rowIndex = flipped ? 7 - visualRow : visualRow;
+      const colIndex = flipped ? 7 - visualCol : visualCol;
+      const piece = board[rowIndex][colIndex];
+      const square = `${String.fromCharCode(97 + colIndex)}${8 - rowIndex}`;
+      const dark = (rowIndex + colIndex) % 2 === 1;
+      const selected = !viewing && selectedSquare === square;
+      const last = displayLastMove && [displayLastMove.from, displayLastMove.to].includes(square);
+      const isLegal = legal.has(square);
+      const isHint = square === hintFrom || square === hintTo;
+      const isKingInCheck = Boolean(inCheck && piece?.type === 'k' && piece.color === turn);
+      const rankCoord = visualCol === 0 ? `<span class="coord rank">${8 - rowIndex}</span>` : '';
+      const fileCoord = visualRow === 7 ? `<span class="coord file">${String.fromCharCode(97 + colIndex)}</span>` : '';
+      const pieceHtml = piece
+        ? `<span class="piece ${piece.color === 'w' ? 'white-piece' : 'black-piece'}">${pieceSvg(piece.color, piece.type)}</span>`
+        : '';
+      cells.push(
+        `<button type="button" class="board-square ${dark ? 'dark' : 'light'} ${piece ? 'has-piece' : ''} ${selected ? 'selected' : ''} ${last ? 'last' : ''} ${isLegal ? 'legal' : ''} ${isHint ? 'hint' : ''} ${isKingInCheck ? 'in-check' : ''}" data-square="${square}" aria-label="${square} ${pieceName(piece)}">${rankCoord}${pieceHtml}${fileCoord}</button>`
+      );
+    }
+  }
+  return cells.join('');
+}
+
+export function renderEvalBar({ evalCp, evalMate, flipped }) {
+  const whitePct = evalWhitePercent(evalCp);
+  const label = formatEvalLabel(evalCp, evalMate);
+  return `<div class="eval-bar ${flipped ? 'flipped' : ''}" role="img" aria-label="${t('eval.bar')}: ${label}" title="${label}"><span class="eval-bar-fill" style="height:${whitePct}%"></span><i class="eval-bar-mid"></i></div>`;
+}
+
+export function renderPlayerStrip(side, captured, { state, displayChess }) {
+  const isPlayer = side === state.playerSide;
+  const label = isPlayer ? `${state.playerName} (${t('match.you')})` : state.profile.name;
+  const pieceColor = side === 'w' ? 'b' : 'w';
+  const pieces = side === 'w' ? captured.capturedByWhite : captured.capturedByBlack;
+  const adv = side === 'w' ? captured.whiteAdvantage : captured.blackAdvantage;
+  const isTurn = !state.chess.isGameOver() && !state.clock.timeoutWinner && displayChess.turn() === side;
+  const icons = pieces.map((type, idx) => {
+    const samePrev = idx > 0 && pieces[idx - 1] === type;
+    return `<span class="cap-piece ${samePrev ? 'stack' : ''}">${pieceSvg(pieceColor, type)}</span>`;
+  }).join('');
+  return `<div class="player-strip ${isTurn ? 'turn' : ''}" data-strip-side="${side}"><div class="strip-identity"><span class="strip-color ${side === 'w' ? 'w' : 'b'}" aria-hidden="true"></span><span class="strip-name">${escapeHtml(label)}</span></div><div class="captured-tray" aria-label="${t('captured.label')}">${icons}${adv ? `<span class="material-adv">+${adv}</span>` : ''}</div></div>`;
+}
+
+export function renderBoardThemePicker(boardTheme) {
+  return `<div class="board-theme-picker" role="group" aria-label="${t('boardTheme.label')}">${BOARD_THEMES.map((id) => `<button type="button" class="board-swatch swatch-${id} ${boardTheme === id ? 'active' : ''}" data-board-theme="${id}" title="${escapeHtml(t(`boardTheme.${id}`))}" aria-label="${escapeHtml(t(`boardTheme.${id}`))}" aria-pressed="${boardTheme === id}"></button>`).join('')}</div>`;
+}
+
+export function renderPromotionPicker(state) {
+  if (!state.pendingPromotion) return '';
+  const options = ['q', 'r', 'b', 'n'];
+  return `<div class="promotion-overlay" role="dialog" aria-modal="true" aria-label="${t('promotion.title')}"><div class="promotion-card"><div class="eyebrow">${t('promotion.title')}</div><div class="promotion-choices">${options.map((type) => `<button type="button" class="promotion-choice" data-promote="${type}" aria-label="${t(`piece.${type}`)}">${pieceSvg(state.playerSide, type)}<span>${t(`piece.${type}`)}</span></button>`).join('')}</div><button type="button" class="ghost-button" data-action="cancel-promotion">${t('promotion.cancel')}</button></div></div>`;
+}
+
+export function renderBoardBubble(state) {
+  const bubble = state.bubble;
+  if (!bubble) return '';
+  const visible = bubble.coach ? state.coachMode : state.chatEnabled;
+  if (!visible) return '';
+  return `<div class="board-bubble ${moodClass(bubble.mood)} ${bubble.coach ? 'coach' : ''}" style="--accent:${escapeHtml(state.profile.accent || '#8bbcc8')}" role="status" aria-live="polite"><span class="bubble-avatar">${avatarSvg(state.profile, { size: 40, mood: bubble.mood })}</span><div class="bubble-body"><div class="bubble-meta"><span>${bubble.coach ? t('coach.tag') : escapeHtml(state.profile.name)}</span><span>${escapeHtml(moodLabel(bubble.mood) || 'focused')}</span></div><p>${escapeHtml(bubble.rendered)}</p></div><button type="button" class="bubble-close" data-action="dismiss-bubble" aria-label="${t('bubble.close')}" title="${t('bubble.close')}">×</button></div>`;
+}
+
+export function renderSidePicker(sidePref) {
+  const opts = [
+    { id: 'w', icon: '♔', label: t('side.w') },
+    { id: 'random', icon: '⇄', label: t('side.random') },
+    { id: 'b', icon: '♚', label: t('side.b') }
+  ];
+  return `<span class="clock-side" role="group" aria-label="${t('side.label')}">${t('side.label')}: ${opts.map((opt) => `<button type="button" class="trigger-button ${sidePref === opt.id ? 'active' : ''}" data-action="set-side" data-side="${opt.id}" aria-pressed="${sidePref === opt.id}">${opt.icon} ${opt.label}</button>`).join('')}</span>`;
+}
+
+export function renderClock(state) {
+  if (!state.clock.enabled) {
+    return `<div class="clock-bar"><button type="button" class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.enable')}</button>
+      <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
+      ${renderSidePicker(state.sidePref)}
+      <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button type="button" class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
+    </div>`;
+  }
+  const timeout = state.clock.timeoutWinner ? (state.clock.timeoutWinner === 'b' ? t('clock.whiteTimeout') : t('clock.blackTimeout')) : '';
+  return `<div class="clock-bar"><button type="button" class="action-button subtle" data-action="toggle-clock"><span>⏱</span> ${t('clock.disable')}</button>
+    <span class="clock-time ${state.clock.runningSide === 'w' ? 'active' : ''}" data-clock-side="w">${t('clock.white')}: ${formatMs(state.clock.whiteMs)}</span>
+    <span class="clock-time ${state.clock.runningSide === 'b' ? 'active' : ''}" data-clock-side="b">${t('clock.black')}: ${formatMs(state.clock.blackMs)}</span>
+    <select id="clock-preset"><option value="3+2" ${state.clock.preset === '3+2' ? 'selected' : ''}>3+2</option><option value="5+3" ${state.clock.preset === '5+3' ? 'selected' : ''}>5+3</option><option value="10+0" ${state.clock.preset === '10+0' ? 'selected' : ''}>10+0</option></select>
+    ${renderSidePicker(state.sidePref)}
+    <span class="clock-difficulty">${t('difficulty.label')}: ${['easy', 'medium', 'hard'].map((d) => `<button type="button" class="trigger-button ${state.difficulty === d ? 'active' : ''}" data-action="set-difficulty" data-difficulty="${d}">${t('difficulty.' + d)}</button>`).join('')}</span>
+    ${timeout ? `<span class="clock-timeout">${timeout}</span>` : ''}
+  </div>`;
+}
+
+export function renderGameOver(state, scores = {}) {
+  const isOver = state.chess.isGameOver() || state.clock.timeoutWinner;
+  if (!isOver) return '';
+  let result = '';
+  if (state.clock.timeoutWinner) result = state.clock.timeoutWinner === 'w' ? t('gameover.whiteWins') : t('gameover.blackWins');
+  else if (state.chess.isDraw() || state.chess.isStalemate()) result = t('gameover.draw');
+  else result = state.chess.turn() === 'w' ? t('gameover.blackWins') : t('gameover.whiteWins');
+  const s = scores[state.profile.id] || { w: 0, l: 0, d: 0 };
+  return `<div class="gameover-overlay"><div class="gameover-card"><h3>${result}</h3><p>${escapeHtml(state.profile.name)}</p><div class="scoreboard"><span>${t('scoreboard.w')}: ${s.w}</span><span>${t('scoreboard.l')}: ${s.l}</span><span>${t('scoreboard.d')}: ${s.d}</span></div><div class="gameover-actions"><button type="button" class="primary-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button></div></div></div>`;
+}
+
+export function renderSavedGames(savedGames = []) {
+  if (!savedGames.length) return `<div class="saved-games"><p>${t('savedGames.empty')}</p><button type="button" class="ghost-button" data-action="toggle-saved">${t('action.close')}</button></div>`;
+  return `<div class="saved-games"><div class="saved-games-head"><span>${t('savedGames.title')}</span><button type="button" class="ghost-button" data-action="toggle-saved">${t('action.close')}</button></div>${savedGames.map((g) => {
+    const result = g.result === '*' ? t('savedGames.ongoing') : g.result;
+    const character = g.characterName ? ` · ${escapeHtml(g.characterName)}` : '';
+    const id = escapeHtml(g.id || '');
+    return `<div class="saved-game-row"><span class="saved-game-name">${escapeHtml(g.white)} vs ${escapeHtml(g.black)}</span><span class="saved-game-meta mono tiny">${escapeHtml(result)}${character} · ${escapeHtml(formatGameDate(g.date))}</span><button type="button" class="ghost-button" data-action="load-game" data-game-id="${id}">${t('savedGames.load')}</button><button type="button" class="ghost-button" data-action="delete-game" data-game-id="${id}">${t('savedGames.delete')}</button></div>`;
+  }).join('')}</div>`;
+}
+
+export function renderMoveList(state) {
+  const total = state.moves.length;
+  const activePly = state.viewPly == null ? total : state.viewPly;
+  const pairs = [];
+  for (let i = 0; i < total; i += 2) {
+    pairs.push({
+      no: i / 2 + 1,
+      white: state.moves[i]?.san,
+      whitePly: i + 1,
+      black: state.moves[i + 1]?.san,
+      blackPly: i + 2
+    });
+  }
+  const controls = total
+    ? `<div class="replay-controls" role="group" aria-label="${t('moves.title')}"><button type="button" class="replay-btn" data-replay="first" title="${t('replay.first')}" ${activePly <= 0 ? 'disabled' : ''}>|&lt;</button><button type="button" class="replay-btn" data-replay="prev" title="${t('replay.prev')}" ${activePly <= 0 ? 'disabled' : ''}>&lt;</button><button type="button" class="replay-btn" data-replay="next" title="${t('replay.next')}" ${activePly >= total ? 'disabled' : ''}>&gt;</button><button type="button" class="replay-btn" data-replay="live" title="${t('replay.live')}" ${activePly >= total ? 'disabled' : ''}>&gt;|</button></div>`
+    : `<span class="mono tiny">0 ply</span>`;
+  return `<section class="move-card"><div class="card-heading compact"><div><span class="eyebrow">${t('moves.eyebrow')}</span><h2>${t('moves.title')}</h2></div>${controls}</div><div class="move-list">${pairs.length ? pairs.map((pair) => `<div class="move-row"><span>${String(pair.no).padStart(2, '0')}</span><button type="button" class="move-ply ${activePly === pair.whitePly ? 'active' : ''}" data-view-ply="${pair.whitePly}">${escapeHtml(pair.white || '—')}</button>${pair.black ? `<button type="button" class="move-ply ${activePly === pair.blackPly ? 'active' : ''}" data-view-ply="${pair.blackPly}">${escapeHtml(pair.black)}</button>` : '<span class="move-ply-empty">—</span>'}</div>`).join('') : `<div class="move-empty">${t('moves.empty')}</div>`}</div></section>`;
+}
+
+export function renderUpdateToast(updateReady) {
+  if (!updateReady) return '';
+  return `<div class="update-toast" role="status" aria-live="polite"><span>${t('update.ready')}</span><button type="button" class="primary-button" data-action="reload-app">${t('update.reload')}</button></div>`;
+}

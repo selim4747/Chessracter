@@ -1,72 +1,37 @@
-# Chessracter — Mimari ve tasarım
+# Chessracter — Mimari ve Tasarım (v1.5.0)
 
-## Görsel seçenekler
+## Görsel Estetik: Carbon Analysis Lab
 
-- **Carbon Analysis Lab (seçildi, olasılık 0.72):** Koyu kömür zeminde terminal hassasiyeti, kehribar vurgular ve satranç tahtasını bir laboratuvar ekranı gibi öne çıkaran arayüz.
-- **Tournament Ledger (0.16):** Krem kâğıt, serif tipografi ve turnuva not defteri hissi.
-- **Neon Blitz Club (0.12):** Mor/siyan neon, daha oyunbaz ve arcade odaklı bir atmosfer.
+Koyu kömür zeminde terminal hassasiyeti, kehribar (`#f4b860`) analiz vurguları ve tahtayı merkeze alan yüksek kontrastlı "satranç araştırma masası" estetiği. Kullanıcı tahta altından **Carbon**, **Turnuva Yeşili**, **Klasik Ahşap** veya **Gece Mavisi** tahta paletlerine ya da değişken tabanlı monokrom moda tek dokunuşla geçebilir.
 
-## Design Movement
+### Temel İlkeler
+1. **Tahta önce konuşur:** Mobilde açılır karakter çekmecesi sayesinde ilk ekranda doğrudan tahta, dikey eval bar ve alınan taş şeritleri açılır.
+2. **Sinyal > süs:** Her renk bir duruma işaret eder (şah kırmızısı, son hamle vurgusu, değerlendirme çubuğu, doğruluk derecesi).
+3. **İnsan izi:** Karakter replikleri ölçülebilir satranç olaylarına, özel SAN hamlelerine ve planlı dizilere bağlanır; gerçek insan sesi taşır.
+4. **Yerel öncelikli ve dürüst:** Motor, açılış kitabı, ses sentezi ve analiz tamamen cihazda çalışır; isteğe bağlı bulut senkronizasyonu (Supabase) yalnızca yapılandırıldığında açılır.
 
-Carbon Analysis Lab; veri yoğun araçların kontrol panellerinden, analog skor kâğıdı ayrıntılarından ve turnuva saatinin mekanik disiplininden beslenen bir “satranç araştırma masası” estetiği.
+## Modüler Dosya Mimarisi
 
-## Core Principles
+### Arayüz Katmanı (`src/ui/`)
+- **`src/ui/helpers.js`:** Saf biçimlendirme, HTML kaçış (`escapeHtml`), değerlendirme metni ve lokalizasyon yardımcıları.
+- **`src/ui/board.js`:** Tahta kareleri (`boardMarkup`), dikey Eval Bar, üst/alt alınan taş ve materyal farkı şeritleri, 4 tahta teması seçici, terfi penceresi, saat/taraf/zorluk barı, kayıtlı oyunlar ve hamle replay kontrolleri.
+- **`src/ui/sidebar.js`:** Karakter kartları, K/M/B karne rozetleri, satır içi ad değiştirme/silme, Chess.com/Lichess tek tık çekme alanı, PGN yükleyici ve bulut hesap paneli.
+- **`src/ui/chat.js`:** Canlı diyalog akışı (Dostça/Laf sokan ton, Antrenör, TTS seslendirme) ve Stockfish MultiPV aday hamle kartı.
+- **`src/ui/inspector.js`:** Alt sekmeler — DNA Profili, Diyalog Stüdyosu ve tam Stockfish Oyun Analizi (doğruluk yüzdeleri ve hamle dereceleri).
 
-1. **Tahta önce konuşur:** En kritik oyun alanı geniş, sakin ve yüksek kontrastlıdır.
-2. **Sinyal > süs:** Her renk bir duruma işaret eder; dekoratif gürültü yoktur.
-3. **İnsan izi:** Karakter replikleri ölçülebilir olaylara bağlanır ama ekranda insan sesi taşır.
-4. **Yerel ve dürüst:** Motor, cache ve fallback durumu kullanıcıdan saklanmaz.
+### Çekirdek Motor ve Veri Katmanı (`src/lib/` & `src/data/`)
+- **`src/main.js`:** Uygulama durumu, oyun döngüsü, olay delegasyonu, Pointer Events sürükle-bırak ve GPU kayma animasyonu orkestratörü.
+- **`src/lib/engine.js`:** Kalıcı tek **Stockfish.js WASM** Web Worker yöneticisi; öncelikli kuyruk, `MultiPV`, `score mate` ayrıştırıcı ve yerel fallback.
+- **`src/lib/bot.js`:** Hibrit Stockfish + Karakter DNA hamle seçicisi (`chooseBotMoveFromCandidates`), Beyaz/Siyah ters aynalamalı PGN kitap araması (`findBookMove`) ve oyun ruh hali hesabı.
+- **`src/lib/analyzer.js` & `src/lib/openings.js`:** 100 maça kadar PGN ayrıştırma, oyuncu algılama, `mirrorFen` ve 54 ECO açılış sözlüğü.
+- **`src/lib/online.js`:** Şifresiz Chess.com ve Lichess Public API PGN çekicisi.
+- **`src/lib/coach.js`:** Stockfish tabanlı kazanma olasılığı ve doğruluk (`0–100%`) hesabı ile canlı antrenör değerlendirmesi.
+- **`src/lib/dialogue.js` & `src/lib/events.js`:** 28 tetikleyici, ruh hali/ton/kişilik filtresi, cooldown ve anti-spam diyalog motoru.
+- **`src/lib/captured.js`, `src/lib/pieces.js`, `src/lib/sound.js`, `src/lib/haptics.js`, `src/lib/tts.js`:** Materyal farkı hesabı, inline SVG Staunton taşları, Web Audio ahşap taş sesi sentezi, titreşim ve Web Speech TTS.
+- **`src/lib/backnav.js`:** Android donanım geri tuşu (Capacitor) ve PWA `history.pushState`/`popstate` katman kapatma yöneticisi.
+- **`src/lib/storage.js` & `src/lib/cloud.js`:** `localStorage` paket yedekleme ve isteğe bağlı Supabase Auth + `game_history` RLS senkronizasyonu.
+- **`src/data/characters.js`:** Hazır karakter paketleri (Vera Vortex, Milo Quietus ve 76 maçtan evrilmiş Selim125).
 
-## Color Philosophy
-
-Kömür siyahı dikkat ve gece oyununu taşır. Kırık beyaz metin taş yüzeyi gibi okunur. Tek sahiplenilebilir marka rengi olan kehribar (#f4b860), hem saat ışığı hem de “kritik içgörü” hissidir. Zeytin yeşili iyi gidişatı, pas kırmızısı gerilimi, mavi-gri ise teknik altyapıyı temsil eder.
-
-## Layout Paradigm
-
-Merkezdeki tahta, soldaki “karakter dosyası” ve sağdaki diyalog/inceleme yüzeyi arasında asimetrik bir çalışma masası. Alt sekmeler, yoğun bilgiyi aynı sahnede sıkıştırmak yerine bağlama göre değiştirir.
-
-## Signature Elements
-
-- Tahta etrafında ince kehribar analiz halkası.
-- Karakter kartlarında DNA meter / mini sinyal çizgileri.
-- Diyalog mesajlarında olay etiketi ve zaman kodu.
-
-## Interaction Philosophy
-
-Kullanıcı her kontrolde neden o sonucu gördüğünü anlayabilmeli. “DNA’yı çöz”, “Konumu analiz et” ve “Repliği test et” aksiyonları doğrudan sonuç üretir; harici servis yoksa arayüz bunu “yerel fallback” olarak adlandırır.
-
-## Animation
-
-Kısa (160–240 ms) ease-out geçişler. Taş hamlesi küçük bir yay hareketiyle yerleşir; analiz skoru yatay olarak büyür; yeni diyalog balonu hafif yukarı çıkar. Yanıp sönen veya sonsuz hareket eden dekor yoktur.
-
-## Typography System
-
-Başlıklarda `Space Grotesk`, gövdede `DM Sans`, teknik etiketlerde `IBM Plex Mono` kullanılır; hepsi sistem fallback'leriyle güvenli çalışır. Büyük başlıklar sıkı aralıklı ve cümle biçiminde, veri değerleri mono ve küçük harfli etiketlerle sunulur.
-
-## Brand Essence
-
-**Chessracter, satranç motorundan önce oyuncunun zihinsel izini okuyan karakter laboratuvarıdır.** Meraklı, keskin, oyunbaz.
-
-## Brand Voice
-
-Kısa, gözlemci ve hafif kışkırtıcı: “Bu hamle tesadüf değil.” / “Pozisyon eşit; ama sessizlik gergin.”
-
-## Wordmark & Logo
-
-“C” harfi içinde at başı negatif alanı ve üstte küçük analiz noktası. Bu MVP’de logo, CSS ile çizilmiş monogram ve `public/icon.png` marka metadatasıyla temsil edilir.
-
-## Teknik mimari
-
-- Vite + vanilla ES modules; küçük, hızlı ve Evren gibi standart statik sunuculara uygun.
-- `chess.js`: legal hamleler, FEN ve PGN yükleme.
-- `src/lib/analyzer.js`: PGN oyunlarını stil heuristikleriyle profile.json şemasına dönüştürür.
-- `src/lib/engine.js`: Stockfish WASM için ileride worker bağlanabilecek aday hamle adaptörü; bugün aynı contract üzerinde yerel deterministic fallback.
-- `src/lib/repository.js`: raw GitHub yükleme + localStorage cache + default fallback.
-- `src/lib/dialogue.js`: trigger/conditions/mood/cooldown/placeholder motoru.
-- Diyalog koşulları `opening`, `lastMoveSan` ve `sequenceStep` destekler. `move_sequence` trigger’ı 1., 2. ve 3. hamlede üç ayrı özel repliği ardışık çalıştırır; kayıt sayısında uygulama içi limit yoktur.
-- `src/data/characters.js`: iki demo karakterin profile ve dialogues paketleri.
-- Responsive CSS’te tahta `repeat(8, minmax(0, 1fr))` satır/sütunları, `aspect-ratio: 1 / 1` kareleri ve taşlar için `max-width/max-height` sınırıyla sabitlenir.
-- Sunucu ve veritabanı yok; yüklenen dosya yalnızca tarayıcı belleğinde işlenir.
-- `public/manifest.webmanifest` + `public/sw.js` ile Android Chrome’da ana ekrana kurulabilir PWA; portrait-first responsive çalışma alanı.
-- `.github/workflows/build.yml` her PR/main push’unda test ve build çalıştırır; `v*.*.*` tag’lerinde web artifact’ı ve GitHub Release tarball’ı üretir.
-- PGN parser tek yüklemede 100 oyunu işler; `Event` başlıklarına göre maçları ayırır ve kalan oyunları `truncated` bilgisiyle raporlar.
+## Çevrimdışı PWA ve Android Derlemesi
+- **`vite.config.js` + `public/sw.js` (`chessracter-v7`):** Derlenen tüm varlıklar ve `stockfish.wasm` otomatik önbelleklenir.
+- **`.github/workflows/build.yml`:** Node 22 test + Vite build → Capacitor Android senkronu → imzalı Release APK (keystore secret'ları varsa) veya Debug APK.
