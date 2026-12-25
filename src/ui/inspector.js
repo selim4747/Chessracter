@@ -4,7 +4,9 @@ import { gradeMove } from '../lib/coach.js';
 import { PERSONALITIES, TRIGGERS, derivePersonality, dialogueText, moodClass, moodLabel, personalityLabel } from '../lib/dialogue.js';
 import { analyzePosition } from '../lib/engine.js';
 import { getLanguage, t } from '../lib/i18n.js';
+import { avatarSvg } from '../lib/avatar.js';
 import { lookupOpening } from '../lib/openings.js';
+import { ACCENT_SWATCHES } from '../lib/training.js';
 import { escapeHtml, formatEvalLabel, gradeDisplay, localizedField, pct, triggerLabel } from './helpers.js';
 
 function renderStats(profile) {
@@ -17,11 +19,45 @@ function renderTraits(traits = []) {
   return traits.map((trait) => `<span class="trait-chip" data-trait="${trait}">${escapeHtml(personalityLabel(trait))}</span>`).join('');
 }
 
+function renderDnaEditor(state, { isSaved = false } = {}) {
+  const profile = state.profile;
+  const stats = profile.stats || {};
+  const accent = state.dnaDraftAccent || profile.accent || '#7aa6c2';
+  const statFields = [
+    { key: 'aggressiveness', val: Math.round((stats.aggressiveness ?? 0.5) * 100) },
+    { key: 'tradePreference', val: Math.round((stats.tradePreference ?? 0.5) * 100) },
+    { key: 'blunderRate', val: Math.round((stats.blunderRate ?? 0.05) * 100) },
+    { key: 'tacticalSharpness', val: Math.round((stats.tacticalSharpness ?? 0.5) * 100) }
+  ];
+  return `<form id="dna-editor-form" class="dna-editor-form">
+    <div class="dna-editor-head">
+      <div class="dna-editor-avatar">${avatarSvg({ ...profile, accent }, { size: 52, mood: state.gameMood })}</div>
+      <div>
+        <div class="studio-label">${t('dna.editTitle')}</div>
+        ${!isSaved ? `<small class="dna-clone-note">${t('dna.editCloneNote')}</small>` : ''}
+      </div>
+    </div>
+    <div class="dna-editor-grid">
+      <label>${t('dna.editName')}<input type="text" name="name" maxlength="40" required value="${escapeHtml(profile.name)}" /></label>
+      <label>${t('dna.editBioTitle')}<input type="text" name="title" maxlength="70" value="${escapeHtml(localizedField(profile, 'title'))}" /></label>
+    </div>
+    <label>${t('dna.editTagline')}<input type="text" name="tagline" maxlength="140" value="${escapeHtml(localizedField(profile, 'tagline'))}" /></label>
+    <div class="dna-accent-row">
+      <span>${t('dna.editAccent')}</span>
+      <div class="accent-swatches">${ACCENT_SWATCHES.map((hex) => `<button type="button" class="accent-swatch ${accent.toLowerCase() === hex ? 'active' : ''}" data-dna-accent="${hex}" style="background:${hex}" aria-label="${hex}"></button>`).join('')}<input type="color" name="accent" value="${escapeHtml(accent)}" aria-label="${t('dna.editAccent')}" /></div>
+    </div>
+    <div class="dna-sliders">${statFields.map(({ key, val }) => `<label class="dna-slider"><div><span>${t(`stat.${key}`)}</span><b data-slider-out="${key}">${val}%</b></div><input type="range" name="${key}" min="0" max="100" step="1" value="${val}" /></label>`).join('')}</div>
+    <label>${t('dna.editDialogues')}<select name="dialoguePreset"><option value="">${t('dna.dialoguesKeep')}</option><option value="selim">Selim125</option><option value="vera">Vera Vortex</option><option value="milo">Milo Quietus</option></select></label>
+    <div class="dna-editor-actions"><button type="button" class="ghost-button" data-action="toggle-dna-editor">${t('character.cancel')}</button><button type="submit" class="primary-button">${t('dna.editSave')}</button></div>
+  </form>`;
+}
+
 export function renderDNA(state, { isSaved = false } = {}) {
   const profile = state.profile;
   const openings = (profile.openingFingerprint || []).slice(0, 4);
   return `<section class="inspector-card dna-card">
-    <div class="card-heading"><div><span class="eyebrow">${t('dna.eyebrow')}</span><h2>${t('dna.title')}</h2></div><div class="dna-actions"><span class="live-chip"><i></i> ${t('dna.local')}</span>${isSaved ? `<button type="button" class="ghost-button" data-action="export-saved">${t('dna.export')}</button>` : ''}</div></div>
+    <div class="card-heading"><div><span class="eyebrow">${t('dna.eyebrow')}</span><h2>${t('dna.title')}</h2></div><div class="dna-actions"><span class="live-chip"><i></i> ${t('dna.local')}</span><button type="button" class="ghost-button" data-action="toggle-dna-editor">${state.editingDna ? t('action.close') : t('dna.edit')}</button>${isSaved ? `<button type="button" class="ghost-button" data-action="export-saved">${t('dna.export')}</button>` : ''}</div></div>
+    ${state.editingDna ? renderDnaEditor(state, { isSaved }) : ''}
     <div class="dna-hero"><div class="dna-ring" style="--value:${Math.round((profile.stats?.tacticalSharpness || 0) * 100)}%"><div><strong>${pct(profile.stats?.tacticalSharpness)}</strong><span>${t('dna.tactics')}</span></div></div><div><h3>${escapeHtml(profile.name)}</h3><p>${escapeHtml(localizedField(profile, 'tagline'))}</p><span class="source-line">${escapeHtml(profile.source || 'local:pgn-analysis')}</span><span class="style-line">${t('dna.style')}: ${escapeHtml(t(`style.${playstyleLabel(profile.stats)}`))}</span></div></div>
     <div class="personality-row"><span class="studio-label">${t('dna.personality')}</span><div class="trait-list">${renderTraits(state.traits)}</div></div>
     <div class="stats-list">${renderStats(profile)}</div>
@@ -87,7 +123,7 @@ export function renderAnalysis(state, { reviewKey = '' } = {}) {
   const review = state.gameReview && state.gameReview.key === reviewKey ? state.gameReview : null;
   let rows = review ? review.rows : [];
   if (!review) {
-    const chess = new Chess();
+    const chess = state.startFen ? new Chess(state.startFen) : new Chess();
     const history = state.moves.slice();
     let evalBefore = staticEvalWhite(chess);
     rows = [];
@@ -120,6 +156,10 @@ export function renderAnalysis(state, { reviewKey = '' } = {}) {
   return `<section class="inspector-card analysis-inspector"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div><div class="dna-actions">${actionBtn}</div></div>
     ${progressBar}
     ${review ? renderReviewSummary(review, state) : ''}
-    <div class="move-list analysis-list">${rows.length ? rows.map((r) => `<button type="button" class="analysis-row ${activePly === r.i + 1 ? 'active' : ''}" data-view-ply="${r.i + 1}"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(gradeDisplay(r.grade))}</span><span class="analysis-eval mono tiny">${escapeHtml(formatEvalLabel(r.evalAfter ?? 0))}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></button>`).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
+    <div class="move-list analysis-list">${rows.length ? rows.map((r) => {
+      const canPuzzle = ['inaccuracy', 'mistake', 'blunder'].includes(r.grade) && r.bestMove && r.bestMove !== '—' && r.bestMove !== r.san;
+      const isActivePuzzle = state.puzzle?.plyIndex === r.i;
+      return `<div class="analysis-row-wrap ${activePly === r.i + 1 ? 'active' : ''} ${isActivePuzzle ? 'puzzle-active' : ''}"><button type="button" class="analysis-row" data-view-ply="${r.i + 1}"><span class="analysis-num">${Math.floor(r.i / 2) + 1}${r.color === 'w' ? '.' : '…'}</span><b style="color:${gradeColor(r.grade)}">${escapeHtml(r.san)}</b><span class="analysis-grade grade-${escapeHtml(r.grade)}">${escapeHtml(gradeDisplay(r.grade))}</span><span class="analysis-eval mono tiny">${escapeHtml(formatEvalLabel(r.evalAfter ?? 0))}</span><span class="analysis-best mono tiny">${t('analysis.best')}: ${escapeHtml(r.bestMove)}</span></button>${canPuzzle ? `<button type="button" class="puzzle-try-btn" data-puzzle-ply="${r.i}" data-puzzle-best="${escapeHtml(r.bestMove)}" data-puzzle-grade="${escapeHtml(r.grade)}">${t('puzzle.try')}</button>` : ''}</div>`;
+    }).join('') : `<div class="move-empty">${t('analysis.empty')}</div>`}</div>
   </section>`;
 }

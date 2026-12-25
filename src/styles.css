@@ -586,3 +586,59 @@ html[data-board-theme="midnight"]:not(.mono-theme) {
   .cap-piece.stack { margin-left: -6px; }
   .board-fen { display: none; }
 }
+
+/* v1.6.0 Training Lab: FEN/PGN Loader, Mistake Puzzle & DNA/Avatar Editor */
+.fen-loader-card { margin: 8px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(17, 23, 30, .92); }
+.fen-loader-form { display: flex; flex-direction: column; gap: 8px; }
+.fen-loader-form textarea { width: 100%; background: #0c1217; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; color: var(--text); font: 11px 'IBM Plex Mono', monospace; resize: vertical; outline: none; }
+.fen-loader-form textarea:focus { border-color: var(--amber); }
+.fen-loader-controls { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.fen-loader-controls select { background: #0f151a; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 7px 9px; font-size: 11px; }
+.fen-loader-controls .primary-button { margin-left: auto; }
+.fen-error { margin: 0; color: var(--red); font-size: 11px; }
+
+.board-shell.puzzle-mode { border-color: var(--amber); box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 50%, transparent), 0 14px 36px rgba(0, 0, 0, .4); }
+.puzzle-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--line)); border-radius: 8px; background: rgba(244, 184, 96, .1); }
+.puzzle-banner.solved { border-color: color-mix(in srgb, var(--green) 60%, var(--line)); background: rgba(142, 189, 157, .12); }
+.puzzle-banner.wrong { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); background: rgba(216, 121, 104, .11); }
+.puzzle-banner.revealed { border-color: color-mix(in srgb, var(--cyan) 55%, var(--line)); background: rgba(139, 188, 200, .1); }
+.puzzle-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.puzzle-tag { font: 700 8.5px 'IBM Plex Mono', monospace; letter-spacing: .08em; color: var(--amber); text-transform: uppercase; }
+.puzzle-banner.solved .puzzle-tag { color: var(--green); }
+.puzzle-banner.wrong .puzzle-tag { color: var(--red); }
+.puzzle-copy p { margin: 0; font-size: 12px; color: #e8f0f1; }
+.puzzle-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.puzzle-actions button { padding: 5px 9px; font-size: 10px; }
+
+.analysis-row-wrap { display: flex; align-items: center; gap: 6px; border-top: 1px solid rgba(38, 48, 58, .7); }
+.analysis-row-wrap.active { background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.analysis-row-wrap.puzzle-active { background: color-mix(in srgb, var(--amber) 22%, transparent); box-shadow: inset 2px 0 var(--amber); }
+.analysis-row-wrap button.analysis-row { border-top: 0; flex: 1; min-width: 0; }
+.puzzle-try-btn { flex-shrink: 0; margin-right: 4px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--line)); background: rgba(244, 184, 96, .1); color: var(--amber); border-radius: 5px; padding: 4px 8px; font: 600 9.5px 'IBM Plex Mono', monospace; cursor: pointer; transition: .15s; }
+.puzzle-try-btn:hover { background: var(--amber); color: #16140f; }
+
+.dna-editor-form { margin: 0 18px 16px; padding: 14px; border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--line)); border-radius: 10px; background: rgba(12, 18, 23, .72); display: flex; flex-direction: column; gap: 10px; }
+.dna-editor-head { display: flex; align-items: center; gap: 12px; }
+.dna-editor-avatar { width: 52px; height: 52px; border-radius: 50%; overflow: hidden; flex-shrink: 0; }
+.dna-clone-note { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+.dna-editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dna-editor-form label { display: flex; flex-direction: column; gap: 4px; color: #9cadb7; font-size: 10px; }
+.dna-editor-form input[type="text"], .dna-editor-form select { background: #0f151a; border: 1px solid #2d3941; border-radius: 6px; padding: 7px 9px; color: var(--text); font-size: 11px; outline: none; }
+.dna-editor-form input[type="text"]:focus, .dna-editor-form select:focus { border-color: var(--amber); }
+.dna-accent-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 10px; color: #9cadb7; }
+.accent-swatches { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.accent-swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; transition: transform .14s; }
+.accent-swatch:hover { transform: scale(1.12); }
+.accent-swatch.active { border-color: #eef5f6; box-shadow: 0 0 0 2px rgba(255, 255, 255, .22); }
+.accent-swatches input[type="color"] { width: 24px; height: 22px; border: 1px solid var(--line); border-radius: 4px; background: transparent; padding: 0; cursor: pointer; }
+.dna-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dna-slider > div { display: flex; justify-content: space-between; align-items: baseline; }
+.dna-slider b { font: 600 11px 'IBM Plex Mono', monospace; color: var(--amber); }
+.dna-slider input[type="range"] { width: 100%; accent-color: var(--amber); cursor: pointer; }
+.dna-editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+
+@media (max-width: 640px) {
+  .dna-editor-form { margin: 0 12px 14px; }
+  .dna-editor-grid, .dna-sliders { grid-template-columns: 1fr; }
+  .fen-loader-controls .primary-button { margin-left: 0; flex: 1; }
+}

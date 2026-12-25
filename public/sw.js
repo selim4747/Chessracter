@@ -1,4 +1,4 @@
-const CACHE = 'chessracter-v7';
+const CACHE = 'chessracter-v8';
 const PRECACHE_ASSETS = /* __PRECACHE_ASSETS__ */ [];
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon.svg', '/stockfish.wasm.js', '/stockfish.wasm'];
 const PRECACHE = [...new Set([...APP_SHELL, ...(Array.isArray(PRECACHE_ASSETS) ? PRECACHE_ASSETS : [])])];

@@ -163,3 +163,23 @@ export function renderUpdateToast(updateReady) {
   if (!updateReady) return '';
   return `<div class="update-toast" role="status" aria-live="polite"><span>${t('update.ready')}</span><button type="button" class="primary-button" data-action="reload-app">${t('update.reload')}</button></div>`;
 }
+
+export function renderFenLoader(state) {
+  if (!state.showFenLoader) return '';
+  const sideVal = state.fenSidePref || 'auto';
+  return `<div class="fen-loader-card"><div class="saved-games-head"><span>${t('training.title')}</span><button type="button" class="ghost-button" data-action="toggle-fen-loader">${t('action.close')}</button></div><form id="fen-loader-form" class="fen-loader-form"><textarea name="position" rows="3" placeholder="${t('training.placeholder')}">${escapeHtml(state.fenInputDraft || '')}</textarea><div class="fen-loader-controls"><select name="side" aria-label="${t('side.label')}"><option value="auto" ${sideVal === 'auto' ? 'selected' : ''}>${t('training.sideAuto')}</option><option value="w" ${sideVal === 'w' ? 'selected' : ''}>♔ ${t('side.w')}</option><option value="b" ${sideVal === 'b' ? 'selected' : ''}>♚ ${t('side.b')}</option></select><button type="button" class="ghost-button" data-action="copy-fen">${t('training.copyFen')}</button><button type="submit" class="primary-button">${t('training.start')}</button></div>${state.fenError ? `<p class="fen-error">${escapeHtml(state.fenError)}</p>` : ''}</form></div>`;
+}
+
+export function renderPuzzleBanner(puzzle) {
+  if (!puzzle) return '';
+  const statusClass = puzzle.status === 'solved' ? 'solved' : puzzle.status === 'revealed' ? 'revealed' : puzzle.lastTrySan ? 'wrong' : '';
+  const message = puzzle.status === 'solved'
+    ? t('puzzle.solved', { best: puzzle.bestSan })
+    : puzzle.status === 'revealed'
+      ? t('puzzle.revealed', { best: puzzle.bestSan })
+      : puzzle.lastTrySan
+        ? t('puzzle.wrong', { tried: puzzle.lastTrySan, attempts: puzzle.attempts })
+        : t('puzzle.prompt', { move: puzzle.moveNumber, played: puzzle.playedSan });
+  const done = puzzle.status !== 'active';
+  return `<div class="puzzle-banner ${statusClass}" role="status" aria-live="polite"><div class="puzzle-copy"><span class="puzzle-tag">${t('puzzle.badge')}</span><p>${escapeHtml(message)}</p></div><div class="puzzle-actions">${!done ? `<button type="button" class="ghost-button" data-action="puzzle-hint">${t('puzzle.hint')}</button><button type="button" class="ghost-button" data-action="puzzle-reveal">${t('puzzle.reveal')}</button>` : ''}<button type="button" class="${done ? 'primary-button' : 'ghost-button'}" data-action="puzzle-exit">${t('puzzle.exit')}</button></div></div>`;
+}

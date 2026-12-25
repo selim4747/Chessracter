@@ -8,7 +8,10 @@ export function hasActiveOverlay(state = {}) {
     state.renamingCharacterId ||
     state.confirmDeleteId ||
     state.drawerOpen ||
+    state.showFenLoader ||
     state.showSavedGames ||
+    state.editingDna ||
+    state.puzzle ||
     state.showMoreActions ||
     viewingHistory
   );
@@ -31,9 +34,23 @@ export function dismissTopOverlay(state) {
     state.drawerOpen = false;
     return 'drawer';
   }
+  if (state.showFenLoader) {
+    state.showFenLoader = false;
+    return 'fen-loader';
+  }
   if (state.showSavedGames) {
     state.showSavedGames = false;
     return 'saved-games';
+  }
+  if (state.editingDna) {
+    state.editingDna = false;
+    return 'dna-editor';
+  }
+  if (state.puzzle) {
+    state.puzzle = null;
+    state.puzzleChess = null;
+    state.selectedSquare = null;
+    return 'puzzle';
   }
   if (state.showMoreActions) {
     state.showMoreActions = false;
