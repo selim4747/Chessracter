@@ -1,0 +1,121 @@
+name: Chessracter build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: '1.3.0'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check app version
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          echo "Workflow version: $APP_VERSION"
+          echo "Package version: $PKG_VERSION"
+          test "$PKG_VERSION" = "$APP_VERSION"
+      - name: Install dependencies
+        run: npm ci
+      - name: Test
+        run: npm test
+      - name: Build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: npm run build
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: chessracter-web-${{ env.APP_VERSION }}-${{ github.sha }}
+          path: dist
+
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Install Android platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Install dependencies
+        run: npm ci
+      - name: Build web assets
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: npm run build
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon -PappVersion="$APP_VERSION"
+      - name: Verify APK exists
+        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chessracter-android-${{ env.APP_VERSION }}-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download web build
+        uses: actions/download-artifact@v4
+        with:
+          name: chessracter-web-${{ env.APP_VERSION }}-${{ github.sha }}
+          path: release
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: chessracter-android-${{ env.APP_VERSION }}-${{ github.sha }}
+          path: release
+      - name: Package release
+        run: |
+          test "v${APP_VERSION}" = "${GITHUB_REF_NAME}"
+          test -s release/app-debug.apk
+          mv release/app-debug.apk Chessracter-${GITHUB_REF_NAME}.apk
+          tar -czf Chessracter-${GITHUB_REF_NAME}.tar.gz -C release .
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            Chessracter-${{ github.ref_name }}.tar.gz
+            Chessracter-${{ github.ref_name }}.apk

@@ -1,0 +1,187 @@
+import { Chess } from 'chess.js';
+
+const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+function clamp01(value, fallback = 0.5) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+}
+
+function centerScore(square = 'a1') {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]) - 1;
+  return Math.max(0, Math.min(1, (3.5 - Math.abs(file - 3.5) + 3.5 - Math.abs(rank - 3.5)) / 7));
+}
+
+export function materialBalance(chess) {
+  let white = 0;
+  let black = 0;
+  for (const row of chess.board()) {
+    for (const piece of row) {
+      if (!piece) continue;
+      if (piece.color === 'w') white += PIECE_VALUE[piece.type] || 0;
+      else black += PIECE_VALUE[piece.type] || 0;
+    }
+  }
+  return white - black;
+}
+
+// The bot plays Black. Positive values mean the bot is ahead.
+export function botAdvantage(chess) {
+  return -materialBalance(chess);
+}
+
+function maxAttackedValue(chess, victimColor) {
+  const attacker = victimColor === 'w' ? 'b' : 'w';
+  const board = chess.board();
+  let best = 0;
+  for (let row = 0; row < 8; row += 1) {
+    for (let col = 0; col < 8; col += 1) {
+      const piece = board[row][col];
+      if (!piece || piece.color !== victimColor) continue;
+      const square = `${String.fromCharCode(97 + col)}${8 - row}`;
+      if (chess.isAttacked(square, attacker)) best = Math.max(best, PIECE_VALUE[piece.type] || 0);
+    }
+  }
+  return best;
+}
+
+// Static evaluation from White's (the player's) point of view, in centipawns.
+// It includes hanging pieces: a piece attacked by the other side counts as a threat.
+export function staticEvalWhite(chess) {
+  const material = materialBalance(chess) * 100;
+  const whiteThreat = maxAttackedValue(chess, 'b') * 55;
+  const blackThreat = maxAttackedValue(chess, 'w') * 55;
+  const check = chess.inCheck() ? (chess.turn() === 'b' ? 25 : -25) : 0;
+  return Math.round(material + whiteThreat - blackThreat + check);
+}
+
+export const PLAYSTYLES = ['attacker', 'tactician', 'grinder', 'trickster', 'counterpuncher', 'balanced'];
+
+export function playstyleLabel(stats = {}) {
+  const aggression = clamp01(stats.aggressiveness);
+  const trade = clamp01(stats.tradePreference);
+  const blunder = clamp01(stats.blunderRate, 0.05);
+  const sharpness = clamp01(stats.tacticalSharpness);
+  if (blunder >= 0.22) return 'trickster';
+  if (aggression >= 0.65 && sharpness >= 0.65) return 'attacker';
+  if (sharpness >= 0.72) return 'tactician';
+  if (trade >= 0.6) return 'grinder';
+  if (aggression <= 0.4) return 'counterpuncher';
+  return 'balanced';
+}
+
+function bookMatch(legal, from, to, promotion = '') {
+  return legal.find((move) => move.from === from && move.to === to && (move.promotion || '') === promotion);
+}
+
+// Moves that come from the PGN data of the character.
+// Position keys win: they are the player's own moves in the same position.
+// Old ply keys and ply mirrors are the fallback when the position is new.
+export function findBookMove(chess, profile = {}) {
+  const legal = chess.moves({ verbose: true });
+  if (!legal.length) return null;
+  const history = chess.history();
+  const ply = history.length + 1;
+  const currentPosition = chess.fen().split(' ').slice(0, 4).join(' ');
+  const bookEntries = Array.isArray(profile.moveFingerprint) ? profile.moveFingerprint : [];
+  const positionEntries = [];
+  const plyEntries = [];
+  for (const entry of bookEntries) {
+    const key = String(entry?.key || '');
+    const parts = key.split(':');
+    if (parts.length === 2 && parts[1] && !/^\d+$/.test(parts[0])) {
+      // Position key: "<fen position>:<from>-<to>".
+      const [from, to] = parts[1].split('-');
+      const promotion = entry.promotion || '';
+      if (parts[0] === currentPosition) {
+        const match = bookMatch(legal, from, to, promotion);
+        if (match) return match;
+      }
+      positionEntries.push({ from, to, promotion, count: Number(entry.count) || 1, ply: Number(entry.ply) || 0 });
+      continue;
+    }
+    // Legacy key format: "2:e7-e5".
+    const [entryPly, route] = parts;
+    if (!route) continue;
+    const [from, to] = route.split('-');
+    plyEntries.push({ from, to, promotion: '', count: Number(entry.count) || 1, ply: Number(entryPly) || 0 });
+  }
+  const bestPlyMove = (entries) => entries
+    .filter((entry) => entry.ply === ply)
+    .sort((a, b) => b.count - a.count)[0];
+  for (const entries of [plyEntries, positionEntries]) {
+    const candidate = bestPlyMove(entries);
+    if (!candidate) continue;
+    const match = bookMatch(legal, candidate.from, candidate.to, candidate.promotion);
+    if (match) return match;
+  }
+  for (const opening of Array.isArray(profile.openingFingerprint) ? profile.openingFingerprint : []) {
+    // Lines that contain White moves of the player may hold the opponent's Black replies; skip them.
+    if (opening?.playerSide && opening.playerSide !== 'b') continue;
+    const tokens = (opening?.moves || []).flatMap((line) => String(line).trim().split(/\s+/)).filter(Boolean);
+    if (!tokens.length || tokens.length < history.length) continue;
+    if (!history.every((san, index) => tokens[index] === san)) continue;
+    const expected = tokens[history.length];
+    const match = legal.find((move) => move.san === expected);
+    if (match) return match;
+  }
+  return null;
+}
+
+// Picks a legal bot move. The character stats decide the style:
+// aggressiveness weights checks and activity, tradePreference weights captures,
+// tacticalSharpness weights promotion/castling/hanging-piece awareness and blunderRate adds mistakes.
+export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}) {
+  const legal = chess.moves({ verbose: true });
+  if (!legal.length) return null;
+  const stats = profile.stats || {};
+  const aggression = clamp01(stats.aggressiveness);
+  const trade = clamp01(stats.tradePreference);
+  const sharpness = clamp01(stats.tacticalSharpness);
+  const blunder = clamp01(stats.blunderRate, 0.05);
+  const book = findBookMove(chess, profile);
+  const scored = legal.map((move) => {
+    const capturedValue = move.captured ? PIECE_VALUE[move.captured] || 0 : 0;
+    const check = move.san.includes('+') || move.san.includes('#');
+    const movingValue = PIECE_VALUE[move.piece] || 0;
+    let score = capturedValue * (4 + trade * 6);
+    if (check) score += 2 + aggression * 3 + sharpness * 2;
+    if (move.promotion) score += 12 + sharpness * 4;
+    if (move.san === 'O-O' || move.san === 'O-O-O') score += 1.5 + sharpness;
+    score += centerScore(move.to) * (0.2 + aggression * 0.9);
+    if (move.flags.includes('e')) score += 1.5;
+    if (book && move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || '')) score += 7;
+    if (movingValue >= 3) {
+      try {
+        const probe = new Chess(chess.fen());
+        probe.move({ from: move.from, to: move.to, promotion: move.promotion || 'q' });
+        if (probe.isAttacked(move.to, probe.turn())) score -= movingValue * (0.3 + sharpness * 0.5);
+      } catch { /* ignore illegal probe */ }
+    }
+    return { ...move, botScore: Number(score.toFixed(2)) };
+  }).sort((a, b) => b.botScore - a.botScore || a.san.localeCompare(b.san));
+  if (random() < blunder * 0.55 && scored.length > 2) {
+    const pool = Math.min(scored.length, 3 + Math.round(blunder * 8));
+    const index = 1 + Math.floor(random() * (pool - 1));
+    return scored[Math.min(index, scored.length - 1)];
+  }
+  // PGN book moves from the character profile are followed most of the time.
+  const bookMove = book && scored.find((move) => move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || ''));
+  if (bookMove && random() < 0.85) return bookMove;
+  const topN = Math.min(scored.length, 1 + Math.round(aggression * 2));
+  return scored[Math.min(topN - 1, Math.floor(random() * topN))];
+}
+
+// Game mood: the character reacts to the real position, not only to its fixed lines.
+export function computeGameMood({ chess, profile = {}, lastGrade = null } = {}) {
+  const stats = profile.stats || {};
+  const aggressive = clamp01(stats.aggressiveness) >= 0.6;
+  const advantage = botAdvantage(chess);
+  const playerBlundered = lastGrade === 'blunder' || lastGrade === 'mistake';
+  if (advantage >= 3) return aggressive ? 'cocky' : 'confident';
+  if (advantage >= 1) return 'confident';
+  if (advantage <= -3) return aggressive ? 'tilted' : 'panicked';
+  if (advantage <= -1) return aggressive ? 'tilted' : 'focused';
+  if (playerBlundered) return aggressive ? 'cocky' : 'sarcastic';
+  return 'focused';
+}

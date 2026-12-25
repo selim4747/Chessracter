@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Chessracter</string>
+    <string name="title_activity_main">Chessracter</string>
+    <string name="package_name">com.selim.chessracter</string>
+    <string name="custom_url_scheme">com.selim.chessracter</string>
+</resources>
