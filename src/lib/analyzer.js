@@ -1,21 +1,12 @@
 import { Chess } from 'chess.js';
 import { parsePgnCollection } from './pgn.js';
+import { detectOpeningName } from './openings.js';
 
 const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
 const average = (items) => items.length ? items.reduce((sum, value) => sum + value, 0) / items.length : 0;
 
-const OPENING_NAMES = [
-  { prefix: 'e4 c5', name: 'Sicilian Defense' },
-  { prefix: 'e4 e5 Nf3 Nc6 Bc4', name: 'Italian Game' },
-  { prefix: 'd4 d5 c4', name: "Queen's Gambit" },
-  { prefix: 'e4 e6 d4 d5', name: 'French Defense' },
-  { prefix: 'e4 c6 d4 d5', name: 'Caro-Kann Defense' },
-  { prefix: 'e4 e5 f4', name: "King's Gambit" }
-];
-
 function detectOpening(moves) {
-  const san = moves.slice(0, 10).map((move) => move.san).join(' ');
-  return OPENING_NAMES.find((entry) => san.startsWith(entry.prefix))?.name || 'Unclassified opening';
+  return detectOpeningName(moves);
 }
 
 function materialValue(piece) {
@@ -26,7 +17,6 @@ const MAX_BOOK_PLIES = 24;
 const MAX_BOOK_ENTRIES = 300;
 const MAX_OPENING_PLIES = 10;
 
-// Keeps names comparable: case, spacing and a rating in brackets do not matter.
 export function normalizePlayerName(value = '') {
   return String(value)
     .normalize('NFKC')
@@ -48,8 +38,6 @@ function gameSides(game, targetKey, mode) {
   return null;
 }
 
-// Finds the player whose moves should feed the character.
-// An entered name wins. Without it, the most repeated name in the file wins.
 export function detectPgnPlayer(games = [], preferredName = '') {
   const tally = new Map();
   for (const game of games) {
@@ -69,7 +57,6 @@ export function detectPgnPlayer(games = [], preferredName = '') {
   if (preferredKey) {
     chosen = tally.get(preferredKey) || null;
     if (!chosen) {
-      // Accept partial names too, for example "Selim" for "Selim125".
       chosen = [...tally.values()]
         .filter((entry) => entry.key.includes(preferredKey) || preferredKey.includes(entry.key))
         .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))[0] || null;
@@ -117,7 +104,6 @@ export function detectPgnPlayer(games = [], preferredName = '') {
   return info;
 }
 
-// Turns the board around and swaps colors. Used to read White moves as Black moves.
 export function mirrorFen(fen) {
   const [placement, turn, castling, ep] = fen.split(' ');
   const flipped = placement.split('/').reverse()
@@ -200,8 +186,6 @@ export function analyzePgn(pgnText, existingProfile = {}, options = {}) {
       for (let index = 0; index < plies.length; index += 2) chunks.push(plies.slice(index, index + 2).join(' '));
       openingLines.set(opening, { moves: chunks, playerSide: side || 'all' });
     }
-    // Only the player's moves enter the book. White moves are turned into Black moves,
-    // because the live bot plays Black.
     const chess = new Chess();
     game.moves.forEach((move, index) => {
       const fenBefore = chess.fen();
@@ -249,7 +233,7 @@ export function analyzePgn(pgnText, existingProfile = {}, options = {}) {
     titleEn: 'Local profile from PGN',
     tagline: `${usedGames.length} maçın açılış ve taktik izi`,
     taglineEn: `Opening and tactic trace of ${usedGames.length} games`,
-    source: 'local:pgn-analysis',
+    source: existingProfile.source || 'local:pgn-analysis',
     analyzedGames: usedGames.length,
     analyzedPlies: totalMoves,
     importedAt: new Date().toISOString(),

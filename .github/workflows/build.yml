@@ -79,16 +79,45 @@ jobs:
         run: npm run build
       - name: Sync Capacitor Android
         run: npx cap sync android
-      - name: Build debug APK
+      - name: Build Android APK (Signed Release if keystore secrets exist, else Debug)
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon -PappVersion="$APP_VERSION"
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          mkdir -p app/build/outputs/apk/final
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Signing secrets detected -> building signed Release APK"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            ./gradlew assembleRelease --no-daemon -PappVersion="$APP_VERSION"
+            BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+            UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+            ALIGNED="app/build/outputs/apk/final/app-release-aligned.apk"
+            SIGNED="app/build/outputs/apk/final/chessracter.apk"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks release.keystore \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "env:ANDROID_KEY_PASSWORD" \
+              --out "$SIGNED" "$ALIGNED"
+            "$BUILD_TOOLS/apksigner" verify "$SIGNED"
+            rm -f release.keystore "$ALIGNED"
+          else
+            echo "No release signing secrets found -> building Debug APK"
+            ./gradlew assembleDebug --no-daemon -PappVersion="$APP_VERSION"
+            cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/final/chessracter.apk
+          fi
       - name: Verify APK exists
-        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
+        run: test -s android/app/build/outputs/apk/final/chessracter.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: chessracter-android-${{ env.APP_VERSION }}-${{ github.sha }}
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/final/chessracter.apk
           if-no-files-found: error
 
   release:
@@ -109,8 +138,8 @@ jobs:
       - name: Package release
         run: |
           test "v${APP_VERSION}" = "${GITHUB_REF_NAME}"
-          test -s release/app-debug.apk
-          mv release/app-debug.apk Chessracter-${GITHUB_REF_NAME}.apk
+          test -s release/chessracter.apk
+          mv release/chessracter.apk Chessracter-${GITHUB_REF_NAME}.apk
           tar -czf Chessracter-${GITHUB_REF_NAME}.tar.gz -C release .
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2

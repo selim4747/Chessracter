@@ -336,7 +336,18 @@ const DICT = {
     'grade.good': 'iyi',
     'grade.inaccuracy': 'kusur',
     'grade.mistake': 'hata',
-    'grade.blunder': 'vahim'
+    'grade.blunder': 'vahim',
+    'online.fetch': 'Maçları çek ⚡',
+    'online.fetching': 'Çekiliyor…',
+    'online.emptyUser': 'Önce kullanıcı adını yaz (ör. Selim125).',
+    'online.notFound': 'Bu kullanıcı adı bulunamadı.',
+    'online.noGames': 'Bu hesapta herkese açık standart satranç maçı bulunamadı.',
+    'online.network': 'Sunucuya bağlanılamadı; internetini kontrol et.',
+    'online.saved': '{platform} · {count} maçtan DNA çıkarıldı',
+    'haptics.on': 'Titreşim açık',
+    'haptics.off': 'Titreşim kapalı',
+    'tts.on': 'Sesli oku açık',
+    'tts.off': 'Sesli oku kapalı'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -672,7 +683,18 @@ const DICT = {
     'grade.good': 'good',
     'grade.inaccuracy': 'inaccuracy',
     'grade.mistake': 'mistake',
-    'grade.blunder': 'blunder'
+    'grade.blunder': 'blunder',
+    'online.fetch': 'Fetch games ⚡',
+    'online.fetching': 'Fetching…',
+    'online.emptyUser': 'Enter a username first (e.g. Selim125).',
+    'online.notFound': 'Username not found.',
+    'online.noGames': 'No public standard chess games found for this account.',
+    'online.network': 'Could not reach server; check your connection.',
+    'online.saved': '{platform} · DNA extracted from {count} games',
+    'haptics.on': 'Haptics on',
+    'haptics.off': 'Haptics off',
+    'tts.on': 'Voice on',
+    'tts.off': 'Voice off'
   }
 };
 

@@ -523,3 +523,11 @@ button.analysis-row.active { background: color-mix(in srgb, var(--amber) 14%, tr
   .review-hint, .review-progress { margin: 0 12px 12px; }
   .analysis-row { grid-template-columns: 28px 50px 72px 46px minmax(0, 1fr); gap: 4px; font-size: 10.5px; }
 }
+
+/* One-click Online PGN Fetcher (Chess.com / Lichess) */
+.online-fetch-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.platform-switch { display: flex; gap: 3px; flex: 1; }
+.platform-switch button { flex: 1; border: 1px solid var(--line); background: #0d1418; color: var(--muted); border-radius: 6px; padding: 6px 5px; font: 9px 'IBM Plex Mono', monospace; letter-spacing: .03em; cursor: pointer; transition: .15s; white-space: nowrap; }
+.platform-switch button.active { color: #0e1318; background: #dfe9ee; border-color: #dfe9ee; font-weight: 700; }
+.online-fetch-btn { padding: 6px 9px; font-size: 10px; white-space: nowrap; }
+.online-fetch-btn:disabled { opacity: .6; cursor: wait; transform: none; }
