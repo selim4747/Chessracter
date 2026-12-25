@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import { fillDialogueEnglish, getDefaultCharacter } from './data/characters.js';
+import { fillDialogueEnglish, getDefaultCharacter, listDefaultCharacters } from './data/characters.js';
 import { analyzePgn, analyzePositionProfile } from './lib/analyzer.js';
 import { botAdvantage, chooseBotMove, chooseBotMoveFromCandidates, computeGameMood, difficultyEngineOptions, findBookMove, staticEvalWhite } from './lib/bot.js';
 import { coachLine, gradeMove, gradeStockfishMove, summarizeGameReview } from './lib/coach.js';
@@ -21,15 +21,17 @@ import { speakDialogue, stopSpeaking } from './lib/tts.js';
 import { ACTIVE_CHARACTER_KEY, MAX_SAVED_CHARACTERS, SAVED_CHARACTERS_KEY, createBundle, mergeSavedCharacters, normalizePack, parseBundle } from './lib/storage.js';
 import { createBackNavController, dismissTopOverlay } from './lib/backnav.js';
 import { applyCharacterEdits, buildMistakePuzzle, evaluatePuzzleAttempt, parsePlayFromInput } from './lib/training.js';
+import { arenaSpeedMs, createArenaState, pickArenaDefaultOpponents, scaleProfileForDifficulty } from './lib/arena.js';
+import { measureStorageUsage, pruneOldCharacters, pruneOldGames, safeSetItem } from './lib/quota.js';
 import { BOARD_THEMES, escapeHtml, evalWhitePercent, formatCandidateScore, formatEvalLabel, formatMs, localizedField, triggerLabel } from './ui/helpers.js';
-import { boardMarkup, renderBoardBubble, renderBoardThemePicker, renderClock, renderEvalBar, renderFenLoader, renderGameOver, renderMoveList, renderPlayerStrip, renderPromotionPicker, renderPuzzleBanner, renderSavedGames, renderUpdateToast } from './ui/board.js';
+import { boardMarkup, renderArenaPanel, renderBoardBubble, renderBoardThemePicker, renderClock, renderEvalBar, renderFenLoader, renderGameOver, renderMoveList, renderPlayerStrip, renderPromotionPicker, renderPuzzleBanner, renderSavedGames, renderUpdateToast } from './ui/board.js';
 import { renderSidebar } from './ui/sidebar.js';
 import { renderCandidatesCard, renderChat } from './ui/chat.js';
 import { renderAnalysis, renderDNA, renderDialogueStudio } from './ui/inspector.js';
 import './styles.css';
 
 const app = document.querySelector('#app');
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -92,7 +94,14 @@ function writeScores(scores) { try { localStorage.setItem(SCORES_KEY, JSON.strin
 function readSavedGames() {
   try { const raw = JSON.parse(localStorage.getItem(SAVED_GAMES_KEY) || '[]'); return Array.isArray(raw) ? raw : []; } catch { return []; }
 }
-function writeSavedGames(list) { try { localStorage.setItem(SAVED_GAMES_KEY, JSON.stringify(list)); } catch { /* private mode */ } }
+function writeSavedGames(list) {
+  const res = safeSetItem(SAVED_GAMES_KEY, JSON.stringify(list));
+  if (res.quotaExceeded) {
+    state.repoStatus = t('storage.quotaExceeded');
+    state.showStoragePanel = true;
+  }
+  return res.ok;
+}
 
 const state = {
   selectedId: 'vera',
@@ -147,6 +156,8 @@ const state = {
   cloudError: '',
   cloudNote: '',
   showSavedGames: false,
+  showStoragePanel: false,
+  arena: createArenaState(),
   showFenLoader: false,
   fenInputDraft: '',
   fenSidePref: 'auto',
@@ -177,7 +188,10 @@ state.savedGames = readSavedGames();
 const cloud = createCloud();
 const backNav = createBackNavController({
   getState: () => state,
-  onDismiss: () => render()
+  onDismiss: (layer) => {
+    if (layer === 'arena') stopArenaLoop();
+    render();
+  }
 });
 
 function sound(name) {
@@ -223,7 +237,12 @@ function readSavedCharacters() {
 }
 
 function writeSavedCharacters(list) {
-  try { localStorage.setItem(SAVED_CHARACTERS_KEY, JSON.stringify(list)); } catch { /* private mode or quota */ }
+  const res = safeSetItem(SAVED_CHARACTERS_KEY, JSON.stringify(list));
+  if (res.quotaExceeded) {
+    state.repoStatus = t('storage.quotaExceeded');
+    state.showStoragePanel = true;
+  }
+  return res.ok;
 }
 
 function findSavedCharacter(id) {
@@ -595,7 +614,10 @@ function setBubble(entry) {
     mood: entry.mood,
     trigger: entry.trigger,
     coach: Boolean(entry.coach),
-    grade: entry.grade || null
+    grade: entry.grade || null,
+    speakerName: entry.speakerName || null,
+    speakerAccent: entry.speakerAccent || null,
+    speakerProfile: entry.speakerProfile || null
   } : null;
 }
 
@@ -794,6 +816,7 @@ async function runFullStockfishReview() {
 }
 
 function resetGame({ speak = true } = {}) {
+  stopArenaLoop();
   state.gameEpoch += 1;
   state.reviewToken += 1;
   state.gameReview = null;
@@ -901,8 +924,8 @@ function showHint() {
 }
 
 function makeGameEntry({ source = 'manual' } = {}) {
-  const white = state.playerSide === 'w' ? state.playerName : state.profile.name;
-  const black = state.playerSide === 'w' ? state.profile.name : state.playerName;
+  const white = state.arena?.open ? (state.arena.whitePack?.profile?.name || t('arena.white')) : (state.playerSide === 'w' ? state.playerName : state.profile.name);
+  const black = state.arena?.open ? (state.arena.blackPack?.profile?.name || t('arena.black')) : (state.playerSide === 'w' ? state.profile.name : state.playerName);
   const pgn = state.startFen ? `${state.chess.pgn().trim()}\n` : `${buildGamePgn(state.moves, { white, black }).trim()}\n`;
   const result = state.chess.isDraw() || state.chess.isStalemate()
     ? '1/2-1/2'
@@ -1166,6 +1189,312 @@ function saveDnaProfileEdits(formData) {
   activatePack(persisted, { reset: false, keepGame: true });
 }
 
+
+function resolvePackById(id) {
+  const saved = findSavedCharacter(id);
+  if (saved) return structuredClone(saved);
+  const pack = getDefaultCharacter(id);
+  pack.dialogues = [...pack.dialogues, ...readCustomDialogues(pack.profile.id)];
+  return pack;
+}
+
+function listAllCharacterProfiles() {
+  return [...listDefaultCharacters(), ...readSavedCharacters().map((entry) => entry.profile)];
+}
+
+function stopArenaLoop() {
+  if (state.arena.timer) {
+    window.clearTimeout(state.arena.timer);
+    state.arena.timer = null;
+  }
+  state.arena.running = false;
+  state.arena.thinking = false;
+}
+
+function ensureArenaPacks() {
+  const allIds = listAllCharacterProfiles().map((p) => p.id);
+  const fallback = pickArenaDefaultOpponents(allIds);
+  if (!allIds.includes(state.arena.whiteId)) state.arena.whiteId = fallback.whiteId;
+  if (!allIds.includes(state.arena.blackId)) state.arena.blackId = fallback.blackId;
+  state.arena.whitePack = resolvePackById(state.arena.whiteId);
+  state.arena.blackPack = resolvePackById(state.arena.blackId);
+  state.arena.managers = {
+    w: createDialogueManager(state.arena.whitePack.dialogues),
+    b: createDialogueManager(state.arena.blackPack.dialogues)
+  };
+  state.arena.moods = { w: 'focused', b: 'focused' };
+}
+
+function pushArenaDialogue(side, trigger, extra = {}, force = false) {
+  if (!state.chatEnabled || !state.arena.open) return null;
+  const pack = side === 'w' ? state.arena.whitePack : state.arena.blackPack;
+  const oppPack = side === 'w' ? state.arena.blackPack : state.arena.whitePack;
+  const manager = state.arena.managers[side];
+  if (!pack || !manager) return null;
+  const ply = state.moves.length;
+  if (!force && state.lastSpokenPly === ply) return null;
+  const evalCp = currentEvalWhiteCp();
+  const context = {
+    player: oppPack?.profile?.name || 'Rival',
+    opponent: pack.profile.name,
+    opening: state.opening,
+    move_number: moveNumber(),
+    moveNumber: moveNumber(),
+    last_move: state.lastMove?.san || '—',
+    eval_diff: formatEvalLabel(evalCp),
+    evalDiff: evalCp,
+    moveHistorySan: state.moves.map((m) => m.san),
+    lang: lang(),
+    tone: state.tone,
+    mood: state.arena.moods[side] || 'focused',
+    ...extra
+  };
+  const chosen = manager.choose(trigger, context);
+  if (!chosen) return null;
+  const enriched = {
+    ...chosen,
+    speakerSide: side,
+    speakerName: `${side === 'w' ? '♔' : '♚'} ${pack.profile.name}`,
+    speakerAccent: pack.profile.accent || '#8bbcc8',
+    speakerProfile: pack.profile
+  };
+  state.chat.push(enriched);
+  state.lastSpokenPly = ply;
+  setBubble(enriched);
+  if (state.chat.length > 10) state.chat.shift();
+  if (trigger !== 'game_start') speakLine(enriched.rendered, enriched.mood);
+  return enriched;
+}
+
+function openArenaMode() {
+  stopArenaLoop();
+  stopClock();
+  stopSpeaking();
+  cancelLowPriorityAnalysis();
+  state.gameEpoch += 1;
+  state.reviewToken += 1;
+  state.gameReview = null;
+  state.puzzle = null;
+  state.puzzleChess = null;
+  state.showFenLoader = false;
+  state.drawerOpen = false;
+  state.arena.open = true;
+  ensureArenaPacks();
+  state.chess = new Chess();
+  state.startFen = null;
+  state.selectedSquare = null;
+  state.pendingPromotion = null;
+  state.viewPly = null;
+  state.lastMove = null;
+  state.moves = [];
+  state.analysis = analyzePosition(state.chess);
+  state.opening = 'Opening not locked';
+  state.chat = [];
+  state.bubble = null;
+  state.lastSpokenPly = -1;
+  state.flipped = false;
+  pushArenaDialogue('w', 'game_start', {}, true);
+  pushArenaDialogue('b', 'game_start', {}, true);
+  render();
+}
+
+function exitArenaMode() {
+  stopArenaLoop();
+  state.arena.open = false;
+  resetGame();
+}
+
+function startArenaDuel() {
+  if (!state.arena.open) state.arena.open = true;
+  stopArenaLoop();
+  stopClock();
+  stopSpeaking();
+  cancelLowPriorityAnalysis();
+  state.gameEpoch += 1;
+  state.reviewToken += 1;
+  state.gameReview = null;
+  ensureArenaPacks();
+  state.chess = new Chess();
+  state.startFen = null;
+  state.selectedSquare = null;
+  state.pendingPromotion = null;
+  state.viewPly = null;
+  state.lastMove = null;
+  state.moves = [];
+  state.analysis = analyzePosition(state.chess);
+  state.opening = 'Opening not locked';
+  state.chat = [];
+  state.bubble = null;
+  state.lastSpokenPly = -1;
+  state.arena.running = true;
+  pushArenaDialogue('w', 'game_start', {}, true);
+  pushArenaDialogue('b', 'game_start', {}, true);
+  render();
+  scheduleArenaTurn();
+}
+
+function pauseArenaDuel() {
+  stopArenaLoop();
+  state.repoStatus = t('arena.paused');
+  render();
+}
+
+function resumeArenaDuel() {
+  if (!state.arena.open || state.chess.isGameOver()) return;
+  state.arena.running = true;
+  render();
+  scheduleArenaTurn();
+}
+
+function afterArenaMove(move, evalBeforeWhite) {
+  state.lastMove = move;
+  state.viewPly = null;
+  state.gameReview = null;
+  state.reviewToken += 1;
+  state.pendingSlide = { from: move.from, to: move.to };
+  sound(soundForMove(move));
+  haptic(hapticForMove(move));
+  state.moves = state.chess.history({ verbose: true });
+  state.opening = currentOpening();
+  const afterEvalWhite = staticEvalWhite(state.chess);
+  const moverSide = move.color;
+  const oppSide = moverSide === 'w' ? 'b' : 'w';
+  state.arena.moods.w = computeGameMood({ chess: state.chess, profile: state.arena.whitePack.profile, botColor: 'w' });
+  state.arena.moods.b = computeGameMood({ chess: state.chess, profile: state.arena.blackPack.profile, botColor: 'b' });
+
+  const moves = state.moves;
+  const sameSideHistory = moves.filter((m) => m.color === moverSide).map((m) => m.san);
+  pushArenaDialogue(moverSide, 'special_move', {}, true);
+  pushArenaDialogue(moverSide, 'planned_sequence', { sequenceStep: sameSideHistory.length, moveHistorySan: sameSideHistory }, true);
+
+  const events = detectMoveEvents({
+    move,
+    moves,
+    beforeEval: evalBeforeWhite,
+    afterEval: afterEvalWhite,
+    opening: state.opening,
+    openingLocked: state.opening !== 'Opening not locked',
+    botAdv: botAdvantage(state.chess, moverSide),
+    pieceCount: state.chess.board().flat().filter(Boolean).length,
+    playerColor: oppSide
+  });
+  for (const ev of events) {
+    const speaker = ev.trigger === 'in_check' || ev.trigger === 'blunder_opponent' ? oppSide : moverSide;
+    if (pushArenaDialogue(speaker, ev.trigger, ev.extra || {}, Boolean(ev.force))) break;
+  }
+
+  if (state.chess.isGameOver()) {
+    stopArenaLoop();
+    sound(soundForGameOver(state.chess));
+    haptic(hapticForGameOver(state.chess));
+    if (state.chess.isDraw() || state.chess.isStalemate()) {
+      pushArenaDialogue('w', 'draw', {}, true);
+      pushArenaDialogue('b', 'draw', {}, true);
+    } else {
+      const winnerSide = state.chess.turn() === 'w' ? 'b' : 'w';
+      const loserSide = winnerSide === 'w' ? 'b' : 'w';
+      pushArenaDialogue(winnerSide, 'game_win', {}, true);
+      pushArenaDialogue(loserSide, 'game_loss', {}, true);
+    }
+  }
+  render();
+}
+
+function executeArenaMove({ singleStep = false } = {}) {
+  if (!state.arena.open || state.arena.thinking || state.chess.isGameOver()) return;
+  const side = state.chess.turn();
+  const pack = side === 'w' ? state.arena.whitePack : state.arena.blackPack;
+  if (!pack) return;
+  const epoch = state.gameEpoch;
+  const fen = state.chess.fen();
+  const scaled = scaleProfileForDifficulty(pack.profile, state.difficulty);
+  state.arena.thinking = true;
+  render();
+
+  const finishMove = (candidate, engineAnalysis = null) => {
+    if (epoch !== state.gameEpoch || !state.arena.open || state.chess.fen() !== fen || state.chess.isGameOver()) {
+      state.arena.thinking = false;
+      render();
+      return;
+    }
+    state.arena.thinking = false;
+    if (!candidate) {
+      stopArenaLoop();
+      render();
+      return;
+    }
+    if (engineAnalysis) state.analysis = engineAnalysis;
+    const evalBefore = staticEvalWhite(state.chess);
+    try {
+      const move = state.chess.move({ from: candidate.from, to: candidate.to, promotion: candidate.promotion || 'q' });
+      afterArenaMove(move, evalBefore);
+      if (!singleStep && state.arena.running && !state.chess.isGameOver()) {
+        scheduleArenaTurn();
+      }
+    } catch {
+      stopArenaLoop();
+      render();
+    }
+  };
+
+  const book = findBookMove(state.chess, scaled);
+  if (book && Math.random() < 0.85) {
+    finishMove(book, analyzePosition(state.chess));
+    return;
+  }
+
+  const opts = { ...difficultyEngineOptions(state.difficulty), movetime: Math.min(480, difficultyEngineOptions(state.difficulty).movetime), priority: 'high' };
+  analyzeWithStockfish(state.chess, opts)
+    .then((analysis) => {
+      if (epoch !== state.gameEpoch || !state.arena.open || state.chess.fen() !== fen) return;
+      const candidate = chooseBotMoveFromCandidates(state.chess, scaled, analysis.candidates, { difficulty: state.difficulty });
+      finishMove(candidate, analysis);
+    })
+    .catch(() => {
+      if (epoch !== state.gameEpoch || !state.arena.open || state.chess.fen() !== fen) return;
+      const candidate = chooseBotMove(state.chess, scaled);
+      finishMove(candidate, analyzePosition(state.chess));
+    });
+}
+
+function scheduleArenaTurn() {
+  if (!state.arena.open || !state.arena.running || state.arena.thinking || state.chess.isGameOver()) return;
+  if (state.arena.timer) window.clearTimeout(state.arena.timer);
+  const epoch = state.gameEpoch;
+  state.arena.timer = window.setTimeout(() => {
+    state.arena.timer = null;
+    if (epoch !== state.gameEpoch || !state.arena.open || !state.arena.running) return;
+    executeArenaMove({ singleStep: false });
+  }, arenaSpeedMs(state.arena.speedMs));
+}
+
+function handlePruneGames() {
+  const { kept, removed } = pruneOldGames(state.savedGames, 20);
+  if (!removed) {
+    state.repoStatus = t('storage.nothingToPrune');
+    render();
+    return;
+  }
+  state.savedGames = kept;
+  writeSavedGames(kept);
+  state.repoStatus = t('storage.prunedGames', { count: removed });
+  render();
+}
+
+function handlePruneCharacters() {
+  const saved = readSavedCharacters();
+  const protectedIds = [state.selectedId, state.arena.whiteId, state.arena.blackId];
+  const { kept, removed } = pruneOldCharacters(saved, { protectedIds, keep: 10 });
+  if (!removed) {
+    state.repoStatus = t('storage.nothingToPrune');
+    render();
+    return;
+  }
+  writeSavedCharacters(kept);
+  state.repoStatus = t('storage.prunedChars', { count: removed });
+  render();
+}
+
 function deleteGame(id) {
   state.savedGames = state.savedGames.filter((g) => g.id !== id);
   writeSavedGames(state.savedGames);
@@ -1418,6 +1747,7 @@ function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkM
 }
 
 function activeInteractiveChess() {
+  if (state.arena?.open) return null;
   if (state.puzzle) {
     return state.puzzle.status === 'active' ? state.puzzleChess : null;
   }
@@ -1503,6 +1833,9 @@ function renderMain() {
   const profile = state.profile;
   const savedCharacters = readSavedCharacters();
   const scores = readScores();
+  const storageUsage = measureStorageUsage();
+  const inArena = Boolean(state.arena?.open);
+  const allProfiles = inArena ? listAllCharacterProfiles() : [];
   const openLabel = state.opening === 'Opening not locked'
     ? t('match.openingScan')
     : state.opening === 'Unclassified opening'
@@ -1521,7 +1854,7 @@ function renderMain() {
       ? renderDialogueStudio(state)
       : renderAnalysis(state, { reviewKey: movesReviewKey() });
 
-  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}${renderSidebar({ state, savedCharacters, scores, cloudEnabled: cloud.config.enabled, appVersion: APP_VERSION })}<main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column"><div class="match-heading"><div><div class="eyebrow">${t('topbar.liveMatch')} / ${openLabel}</div><h2><span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}</h2><p>${escapeHtml(localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble(state)}</div><div class="board-frame"><div class="board-shell ${viewing ? 'viewing-history' : ''} ${state.puzzle ? 'puzzle-mode' : ''}">${renderPlayerStrip(state.flipped ? 'w' : 'b', captured, { state, displayChess })}<div class="board-stage">${renderEvalBar({ evalCp, evalMate, flipped: state.flipped })}<div class="chess-board">${buildBoardMarkup()}</div></div>${renderPlayerStrip(state.flipped ? 'b' : 'w', captured, { state, displayChess })}</div>${state.puzzle ? renderPuzzleBanner(state.puzzle) : (viewing ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : '')}<div class="board-caption"><span><i class="turn-dot"></i>${state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot')}</span>${renderBoardThemePicker(state.boardTheme)}<span class="mono tiny board-fen">FEN ${escapeHtml(displayChess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker(state)}${renderGameOver(state, scores)}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-fen-loader"><span>⌖</span> ${t('action.playFrom')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button extra-action" data-action="toggle-haptics" aria-pressed="${state.hapticsEnabled}"><span>📳</span> ${state.hapticsEnabled ? t('haptics.on') : t('haptics.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}${renderSidebar({ state, savedCharacters, scores, cloudEnabled: cloud.config.enabled, appVersion: APP_VERSION, storageUsage })}<main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column">${inArena ? renderArenaPanel(state, allProfiles) : ''}<div class="match-heading"><div><div class="eyebrow">${inArena ? t('arena.eyebrow') : t('topbar.liveMatch')} / ${openLabel}</div><h2>${inArena ? `<span class="side-chip">♔</span>${escapeHtml(state.arena.whitePack?.profile?.name || t('arena.white'))} <span>vs</span> <span class="side-chip">♚</span>${escapeHtml(state.arena.blackPack?.profile?.name || t('arena.black'))}` : `<span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}`}</h2><p>${escapeHtml(inArena ? t('arena.chatFooter') : localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble(state)}</div><div class="board-frame"><div class="board-shell ${viewing ? 'viewing-history' : ''} ${state.puzzle ? 'puzzle-mode' : ''}">${renderPlayerStrip(state.flipped ? 'w' : 'b', captured, { state, displayChess })}<div class="board-stage">${renderEvalBar({ evalCp, evalMate, flipped: state.flipped })}<div class="chess-board">${buildBoardMarkup()}</div></div>${renderPlayerStrip(state.flipped ? 'b' : 'w', captured, { state, displayChess })}</div>${state.puzzle ? renderPuzzleBanner(state.puzzle) : (viewing ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : '')}<div class="board-caption"><span><i class="turn-dot"></i>${inArena ? (state.arena.thinking ? t('turn.thinking', { name: escapeHtml((state.chess.turn() === 'w' ? state.arena.whitePack : state.arena.blackPack)?.profile?.name || '') }) : (state.arena.running ? t('arena.eyebrow') : t('arena.paused'))) : (state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot'))}</span>${renderBoardThemePicker(state.boardTheme)}<span class="mono tiny board-fen">FEN ${escapeHtml(displayChess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker(state)}${renderGameOver(state, scores)}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-fen-loader"><span>⌖</span> ${t('action.playFrom')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button extra-action" data-action="toggle-haptics" aria-pressed="${state.hapticsEnabled}"><span>📳</span> ${state.hapticsEnabled ? t('haptics.on') : t('haptics.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock(state)}
 ${renderFenLoader(state)}
 ${state.showSavedGames ? renderSavedGames(state.savedGames) : ''}
@@ -1888,6 +2221,37 @@ app.addEventListener('click', (event) => {
   }
   if (action === 'puzzle-reveal') { revealPuzzleSolution(); return; }
   if (action === 'puzzle-exit') { exitMistakePuzzle(); return; }
+  const arenaSpeed = event.target.closest('[data-arena-speed]')?.dataset.arenaSpeed;
+  if (arenaSpeed) {
+    state.arena.speedMs = arenaSpeedMs(arenaSpeed);
+    render();
+    return;
+  }
+  if (action === 'toggle-arena') {
+    if (state.arena.open) exitArenaMode();
+    else openArenaMode();
+    return;
+  }
+  if (action === 'arena-start') { startArenaDuel(); return; }
+  if (action === 'arena-pause') { pauseArenaDuel(); return; }
+  if (action === 'arena-resume') { resumeArenaDuel(); return; }
+  if (action === 'arena-step') { executeArenaMove({ singleStep: true }); return; }
+  if (action === 'arena-swap') {
+    if (state.arena.running) return;
+    const tmp = state.arena.whiteId;
+    state.arena.whiteId = state.arena.blackId;
+    state.arena.blackId = tmp;
+    openArenaMode();
+    return;
+  }
+  if (action === 'arena-exit') { exitArenaMode(); return; }
+  if (action === 'toggle-storage') {
+    state.showStoragePanel = !state.showStoragePanel;
+    render();
+    return;
+  }
+  if (action === 'prune-games') { handlePruneGames(); return; }
+  if (action === 'prune-chars') { handlePruneCharacters(); return; }
   if (action === 'toggle-dna-editor') {
     state.editingDna = !state.editingDna;
     state.dnaDraftAccent = state.profile.accent || '#7aa6c2';
@@ -2089,6 +2453,16 @@ app.addEventListener('input', (event) => {
 
 app.addEventListener('change', (event) => {
   if (event.target.id === 'pgn-input' && event.target.files?.[0]) handlePgnUpload(event.target.files[0]);
+  if (event.target.id === 'arena-white-select') {
+    state.arena.whiteId = event.target.value;
+    openArenaMode();
+    return;
+  }
+  if (event.target.id === 'arena-black-select') {
+    state.arena.blackId = event.target.value;
+    openArenaMode();
+    return;
+  }
   if (event.target.id === 'clock-preset') {
     state.clock.preset = event.target.value;
     writePref(CLOCK_KEY, state.clock.preset);

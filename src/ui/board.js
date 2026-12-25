@@ -1,6 +1,7 @@
 import { avatarSvg } from '../lib/avatar.js';
 import { moodClass, moodLabel } from '../lib/dialogue.js';
 import { t } from '../lib/i18n.js';
+import { ARENA_SPEEDS } from '../lib/arena.js';
 import { pieceSvg } from '../lib/pieces.js';
 import {
   BOARD_THEMES,
@@ -60,8 +61,14 @@ export function renderEvalBar({ evalCp, evalMate, flipped }) {
 }
 
 export function renderPlayerStrip(side, captured, { state, displayChess }) {
-  const isPlayer = side === state.playerSide;
-  const label = isPlayer ? `${state.playerName} (${t('match.you')})` : state.profile.name;
+  let label;
+  if (state.arena?.open) {
+    const fighter = side === 'w' ? state.arena.whitePack?.profile : state.arena.blackPack?.profile;
+    label = fighter?.name || (side === 'w' ? t('arena.white') : t('arena.black'));
+  } else {
+    const isPlayer = side === state.playerSide;
+    label = isPlayer ? `${state.playerName} (${t('match.you')})` : state.profile.name;
+  }
   const pieceColor = side === 'w' ? 'b' : 'w';
   const pieces = side === 'w' ? captured.capturedByWhite : captured.capturedByBlack;
   const adv = side === 'w' ? captured.whiteAdvantage : captured.blackAdvantage;
@@ -88,7 +95,10 @@ export function renderBoardBubble(state) {
   if (!bubble) return '';
   const visible = bubble.coach ? state.coachMode : state.chatEnabled;
   if (!visible) return '';
-  return `<div class="board-bubble ${moodClass(bubble.mood)} ${bubble.coach ? 'coach' : ''}" style="--accent:${escapeHtml(state.profile.accent || '#8bbcc8')}" role="status" aria-live="polite"><span class="bubble-avatar">${avatarSvg(state.profile, { size: 40, mood: bubble.mood })}</span><div class="bubble-body"><div class="bubble-meta"><span>${bubble.coach ? t('coach.tag') : escapeHtml(state.profile.name)}</span><span>${escapeHtml(moodLabel(bubble.mood) || 'focused')}</span></div><p>${escapeHtml(bubble.rendered)}</p></div><button type="button" class="bubble-close" data-action="dismiss-bubble" aria-label="${t('bubble.close')}" title="${t('bubble.close')}">×</button></div>`;
+  const speakerProfile = bubble.speakerProfile || state.profile;
+  const speakerName = bubble.coach ? t('coach.tag') : (bubble.speakerName || speakerProfile.name);
+  const accent = bubble.speakerAccent || speakerProfile.accent || '#8bbcc8';
+  return `<div class="board-bubble ${moodClass(bubble.mood)} ${bubble.coach ? 'coach' : ''}" style="--accent:${escapeHtml(accent)}" role="status" aria-live="polite"><span class="bubble-avatar">${avatarSvg(speakerProfile, { size: 40, mood: bubble.mood })}</span><div class="bubble-body"><div class="bubble-meta"><span>${escapeHtml(speakerName)}</span><span>${escapeHtml(moodLabel(bubble.mood) || 'focused')}</span></div><p>${escapeHtml(bubble.rendered)}</p></div><button type="button" class="bubble-close" data-action="dismiss-bubble" aria-label="${t('bubble.close')}" title="${t('bubble.close')}">×</button></div>`;
 }
 
 export function renderSidePicker(sidePref) {
@@ -122,6 +132,14 @@ export function renderClock(state) {
 export function renderGameOver(state, scores = {}) {
   const isOver = state.chess.isGameOver() || state.clock.timeoutWinner;
   if (!isOver) return '';
+  if (state.arena?.open) {
+    const wName = state.arena.whitePack?.profile?.name || t('arena.white');
+    const bName = state.arena.blackPack?.profile?.name || t('arena.black');
+    const isDraw = state.chess.isDraw() || state.chess.isStalemate();
+    const winnerName = state.chess.turn() === 'w' ? bName : wName;
+    const title = isDraw ? t('gameover.draw') : t('arena.winner', { name: winnerName });
+    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>♔ ${escapeHtml(wName)} vs ♚ ${escapeHtml(bName)}</p><div class="gameover-actions"><button type="button" class="primary-button" data-action="arena-start">${t('arena.newDuel')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div></div>`;
+  }
   let result = '';
   if (state.clock.timeoutWinner) result = state.clock.timeoutWinner === 'w' ? t('gameover.whiteWins') : t('gameover.blackWins');
   else if (state.chess.isDraw() || state.chess.isStalemate()) result = t('gameover.draw');
@@ -182,4 +200,31 @@ export function renderPuzzleBanner(puzzle) {
         : t('puzzle.prompt', { move: puzzle.moveNumber, played: puzzle.playedSan });
   const done = puzzle.status !== 'active';
   return `<div class="puzzle-banner ${statusClass}" role="status" aria-live="polite"><div class="puzzle-copy"><span class="puzzle-tag">${t('puzzle.badge')}</span><p>${escapeHtml(message)}</p></div><div class="puzzle-actions">${!done ? `<button type="button" class="ghost-button" data-action="puzzle-hint">${t('puzzle.hint')}</button><button type="button" class="ghost-button" data-action="puzzle-reveal">${t('puzzle.reveal')}</button>` : ''}<button type="button" class="${done ? 'primary-button' : 'ghost-button'}" data-action="puzzle-exit">${t('puzzle.exit')}</button></div></div>`;
+}
+
+export function renderArenaPanel(state, allProfiles = []) {
+  const arena = state.arena;
+  if (!arena?.open) return '';
+  const optionsHtml = (selectedId) => allProfiles
+    .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
+    .join('');
+  const isOver = state.chess.isGameOver();
+  const hasMoves = state.moves.length > 0;
+  const playAction = arena.running
+    ? `<button type="button" class="ghost-button" data-action="arena-pause">⏸ ${t('arena.pause')}</button>`
+    : (hasMoves && !isOver
+      ? `<button type="button" class="primary-button" data-action="arena-resume">▶ ${t('arena.resume')}</button>`
+      : `<button type="button" class="primary-button" data-action="arena-start">⚔ ${t('arena.start')}</button>`);
+  return `<section class="arena-panel"><div class="arena-head"><div><span class="eyebrow">${t('arena.eyebrow')}</span><h3>${t('arena.title')}</h3></div><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div>
+    <div class="arena-fighters">
+      <label class="arena-fighter"><span>♔ ${t('arena.white')}</span><select id="arena-white-select" ${arena.running ? 'disabled' : ''}>${optionsHtml(arena.whiteId)}</select></label>
+      <button type="button" class="arena-swap-btn" data-action="arena-swap" title="${t('arena.swap')}" ${arena.running ? 'disabled' : ''}>⇄</button>
+      <label class="arena-fighter"><span>♚ ${t('arena.black')}</span><select id="arena-black-select" ${arena.running ? 'disabled' : ''}>${optionsHtml(arena.blackId)}</select></label>
+    </div>
+    <div class="arena-controls">
+      ${playAction}
+      <button type="button" class="ghost-button" data-action="arena-step" ${arena.running || arena.thinking || isOver ? 'disabled' : ''}>⏭ ${t('arena.step')}</button>
+      <div class="arena-speed" role="group" aria-label="${t('arena.speed')}"><span>${t('arena.speed')}:</span>${ARENA_SPEEDS.map((s) => `<button type="button" class="trigger-button ${arena.speedMs === s.ms ? 'active' : ''}" data-arena-speed="${s.ms}">${s.label}</button>`).join('')}</div>
+    </div>
+  </section>`;
 }

@@ -10,8 +10,10 @@ export function hasActiveOverlay(state = {}) {
     state.drawerOpen ||
     state.showFenLoader ||
     state.showSavedGames ||
+    state.showStoragePanel ||
     state.editingDna ||
     state.puzzle ||
+    state.arena?.open ||
     state.showMoreActions ||
     viewingHistory
   );
@@ -38,6 +40,10 @@ export function dismissTopOverlay(state) {
     state.showFenLoader = false;
     return 'fen-loader';
   }
+  if (state.showStoragePanel) {
+    state.showStoragePanel = false;
+    return 'storage-panel';
+  }
   if (state.showSavedGames) {
     state.showSavedGames = false;
     return 'saved-games';
@@ -51,6 +57,11 @@ export function dismissTopOverlay(state) {
     state.puzzleChess = null;
     state.selectedSquare = null;
     return 'puzzle';
+  }
+  if (state.arena?.open) {
+    state.arena.running = false;
+    state.arena.open = false;
+    return 'arena';
   }
   if (state.showMoreActions) {
     state.showMoreActions = false;
