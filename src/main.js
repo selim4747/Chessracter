@@ -24,17 +24,20 @@ import { ACTIVE_CHARACTER_KEY, MAX_SAVED_CHARACTERS, SAVED_CHARACTERS_KEY, creat
 import { createBackNavController, dismissTopOverlay } from './lib/backnav.js';
 import { debugLog, initDebugConsole, registerSecretTap } from './lib/debug.js';
 import { applyCharacterEdits, buildMistakePuzzle, evaluatePuzzleAttempt, parsePlayFromInput } from './lib/training.js';
-import { arenaSpeedMs, createArenaState, pickArenaDefaultOpponents, scaleProfileForDifficulty } from './lib/arena.js';
+import { arenaSpeedMs, createArenaState, createLeagueState, pickArenaDefaultOpponents, pickLeagueRoster, recordLeagueMatchResult, scaleProfileForDifficulty } from './lib/arena.js';
+import { generateChess960Fen, randomChess960Id } from './lib/chess960.js';
+import { buildGauntletStages, createGauntletState, currentGauntletStage, nextGauntletStage, readGauntletStats, recordGauntletProgress, resolveGauntletMatch } from './lib/gauntlet.js';
+import { createDrillSession, currentDrillLine, evaluateDrillMove, getExpectedDrillMove } from './lib/drill.js';
 import { measureStorageUsage, pruneOldCharacters, pruneOldGames, safeSetItem } from './lib/quota.js';
 import { BOARD_THEMES, escapeHtml, evalWhitePercent, formatCandidateScore, formatEvalLabel, formatMs, localizedField, triggerLabel } from './ui/helpers.js';
-import { boardMarkup, renderArenaPanel, renderBoardBubble, renderBoardThemePicker, renderClock, renderEvalBar, renderFenLoader, renderGameOver, renderMoveList, renderPieceSetPicker, renderPlayerStrip, renderPromotionPicker, renderPuzzleBanner, renderSavedGames, renderUpdateToast } from './ui/board.js';
+import { boardMarkup, renderArenaPanel, renderBoardBubble, renderBoardThemePicker, renderClock, renderDrillBanner, renderEvalBar, renderFenLoader, renderGameOver, renderGauntletBanner, renderMoveList, renderPieceSetPicker, renderPlayerStrip, renderPromotionPicker, renderPuzzleBanner, renderSavedGames, renderUpdateToast } from './ui/board.js';
 import { renderSidebar } from './ui/sidebar.js';
 import { renderCandidatesCard, renderChat } from './ui/chat.js';
 import { renderAnalysis, renderDNA, renderDialogueStudio } from './ui/inspector.js';
 import './styles.css';
 
 const app = document.querySelector('#app');
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -169,6 +172,12 @@ const state = {
   startFen: null,
   puzzle: null,
   puzzleChess: null,
+  gauntlet: null,
+  gauntletStats: readGauntletStats(),
+  drill: null,
+  drillChess: null,
+  drillTimer: null,
+  chess960Id: null,
   editingDna: false,
   dnaDraftAccent: '',
   drawerOpen: false,
@@ -198,6 +207,7 @@ const backNav = createBackNavController({
   onDismiss: (layer) => {
     debugLog('BACKNAV', 'dismissed', { layer });
     if (layer === 'arena') stopArenaLoop();
+    if (layer === 'drill') stopDrillTimer();
     render();
   }
 });
@@ -299,6 +309,7 @@ function isViewingHistory() {
 }
 
 function getDisplayChess() {
+  if (state.drill?.active && state.drillChess) return state.drillChess;
   if (state.puzzle && state.puzzleChess) return state.puzzleChess;
   if (!isViewingHistory()) return state.chess;
   const replay = state.startFen ? new Chess(state.startFen) : new Chess();
@@ -477,6 +488,7 @@ function handleTimeout(side) {
   state.pendingPromotion = null;
   state.gameOverRecorded = true;
   recordGameResultTimeout(side);
+  handleGauntletGameOver();
   sound('gameover');
   render();
 }
@@ -846,10 +858,14 @@ async function runFullStockfishReview() {
   render();
 }
 
-function resetGame({ speak = true } = {}) {
+function resetGame({ speak = true, keepGauntlet = false, customStartFen = null, chess960Id = null } = {}) {
   debugLog('RESET', 'called', { moves: state.moves.length, arena: state.arena?.open, botThink: state.botThinking });
   stopArenaLoop();
+  stopDrillTimer();
   state.arena.open = false;
+  state.drill = null;
+  state.drillChess = null;
+  if (!keepGauntlet) state.gauntlet = null;
   state.gameEpoch += 1;
   state.reviewToken += 1;
   state.gameReview = null;
@@ -860,8 +876,9 @@ function resetGame({ speak = true } = {}) {
   state.playerSide = resolvePlayerSide(state.sidePref);
   state.flipped = state.playerSide === 'b';
   writePref(FLIP_KEY, state.flipped);
-  state.chess = new Chess();
-  state.startFen = null;
+  state.chess = customStartFen ? new Chess(customStartFen) : new Chess();
+  state.startFen = customStartFen || null;
+  state.chess960Id = chess960Id;
   state.puzzle = null;
   state.puzzleChess = null;
   state.selectedSquare = null;
@@ -892,6 +909,9 @@ function resetGame({ speak = true } = {}) {
 }
 
 function canUndo() {
+  if (state.drill?.active) {
+    return state.drill.ply > 0 || Boolean(state.drill.lastWrongSan);
+  }
   if (state.puzzle) {
     return state.puzzle.status !== 'active' || state.puzzle.attempts > 0 || Boolean(state.puzzle.lastTrySan);
   }
@@ -905,6 +925,11 @@ function canUndo() {
 
 function undoMove() {
   debugLog('UNDO', 'called', { moves: state.moves.length, botThink: state.botThinking, side: state.playerSide, turn: state.chess.turn(), arena: state.arena?.open, puzzle: Boolean(state.puzzle) });
+  // Drill mode: restart current opening line from ply 0.
+  if (state.drill?.active) {
+    restartCurrentDrillLine();
+    return;
+  }
   // Puzzle mode: reset the current puzzle attempt cleanly without touching the live game.
   if (state.puzzle) {
     state.puzzleChess = new Chess(state.puzzle.fen);
@@ -984,6 +1009,13 @@ function undoMove() {
 }
 
 function showHint() {
+  if (state.drill?.active) {
+    if (state.drill.status === 'active') {
+      state.drill.hintShown = true;
+      render();
+    }
+    return;
+  }
   if (state.puzzle) {
     if (state.puzzle.status === 'active') {
       state.puzzle.hintShown = true;
@@ -1313,6 +1345,10 @@ function stopArenaLoop() {
     window.clearTimeout(state.arena.timer);
     state.arena.timer = null;
   }
+  if (state.arena.leagueTimer) {
+    window.clearTimeout(state.arena.leagueTimer);
+    state.arena.leagueTimer = null;
+  }
   state.arena.running = false;
   state.arena.thinking = false;
 }
@@ -1372,9 +1408,14 @@ function pushArenaDialogue(side, trigger, extra = {}, force = false) {
   return enriched;
 }
 
-function openArenaMode() {
+function openArenaMode({ preserveMode = false } = {}) {
   stopArenaLoop();
+  stopDrillTimer();
   state.botThinking = false;
+  state.gauntlet = null;
+  state.drill = null;
+  state.drillChess = null;
+  if (!preserveMode && !state.arena.mode) state.arena.mode = 'duel';
   stopClock();
   stopSpeaking();
   cancelLowPriorityAnalysis();
@@ -1492,17 +1533,32 @@ function afterArenaMove(move, evalBeforeWhite) {
   }
 
   if (state.chess.isGameOver()) {
+    const wasRunning = state.arena.running;
     stopArenaLoop();
     sound(soundForGameOver(state.chess));
     haptic(hapticForGameOver(state.chess));
+    let leagueRes = '1/2-1/2';
     if (state.chess.isDraw() || state.chess.isStalemate()) {
       pushArenaDialogue('w', 'draw', {}, true);
       pushArenaDialogue('b', 'draw', {}, true);
     } else {
       const winnerSide = state.chess.turn() === 'w' ? 'b' : 'w';
       const loserSide = winnerSide === 'w' ? 'b' : 'w';
+      leagueRes = winnerSide === 'w' ? '1-0' : '0-1';
       pushArenaDialogue(winnerSide, 'game_win', {}, true);
       pushArenaDialogue(loserSide, 'game_loss', {}, true);
+    }
+    if (state.arena.mode === 'league' && state.arena.league) {
+      recordLeagueMatchResult(state.arena.league, leagueRes);
+      if (wasRunning && !state.arena.league.finished) {
+        const epoch = state.gameEpoch;
+        state.arena.leagueTimer = window.setTimeout(() => {
+          state.arena.leagueTimer = null;
+          if (epoch === state.gameEpoch && state.arena.open && state.arena.mode === 'league') {
+            advanceArenaLeagueMatch();
+          }
+        }, 1600);
+      }
     }
   }
   render();
@@ -1603,6 +1659,254 @@ function handlePruneCharacters() {
   state.repoStatus = t('storage.prunedChars', { count: removed });
   showToast(state.repoStatus);
   render();
+}
+
+
+// --- v1.9.0: Arena Mini League ---
+function ensureArenaLeague() {
+  const allProfiles = listAllCharacterProfiles();
+  if (!state.arena.league || !state.arena.league.roster?.length) {
+    state.arena.league = createLeagueState(pickLeagueRoster(allProfiles, 4));
+  }
+  const f = state.arena.league.fixtures[state.arena.league.currentIndex];
+  if (f) {
+    state.arena.whiteId = f.whiteId;
+    state.arena.blackId = f.blackId;
+  }
+}
+
+function setArenaMode(mode) {
+  stopArenaLoop();
+  state.arena.mode = mode === 'league' ? 'league' : 'duel';
+  if (state.arena.mode === 'league') {
+    ensureArenaLeague();
+  }
+  openArenaMode({ preserveMode: true });
+}
+
+function startArenaLeague() {
+  stopArenaLoop();
+  state.arena.open = true;
+  state.arena.mode = 'league';
+  const allProfiles = listAllCharacterProfiles();
+  const roster = (state.arena.league?.roster?.length >= 2)
+    ? state.arena.league.roster
+    : pickLeagueRoster(allProfiles, 4);
+  state.arena.league = createLeagueState(roster);
+  const first = state.arena.league.fixtures[0];
+  if (!first) {
+    render();
+    return;
+  }
+  state.arena.whiteId = first.whiteId;
+  state.arena.blackId = first.blackId;
+  startArenaDuel();
+}
+
+function advanceArenaLeagueMatch() {
+  if (!state.arena.open || state.arena.mode !== 'league' || !state.arena.league) return;
+  if (state.arena.league.finished) {
+    render();
+    return;
+  }
+  const nextFixture = state.arena.league.fixtures[state.arena.league.currentIndex];
+  if (!nextFixture) return;
+  state.arena.whiteId = nextFixture.whiteId;
+  state.arena.blackId = nextFixture.blackId;
+  startArenaDuel();
+}
+
+function updateLeagueSlot(slotIndex, charId) {
+  if (state.arena.running) return;
+  const allProfiles = listAllCharacterProfiles();
+  const current = state.arena.league?.roster?.slice() || pickLeagueRoster(allProfiles, 4);
+  while (current.length < 4) current.push('');
+  current[slotIndex] = charId;
+  const clean = [...new Set(current.filter(Boolean))];
+  if (clean.length < 2) return;
+  state.arena.league = createLeagueState(clean);
+  const f = state.arena.league.fixtures[0];
+  if (f) {
+    state.arena.whiteId = f.whiteId;
+    state.arena.blackId = f.blackId;
+  }
+  openArenaMode({ preserveMode: true });
+}
+
+// --- v1.9.0: Gauntlet Boss Ladder ---
+function launchGauntletStage() {
+  const stage = currentGauntletStage(state.gauntlet);
+  if (!stage) return;
+  state.difficulty = stage.difficulty;
+  writePref(DIFFICULTY_KEY, stage.difficulty);
+  state.tone = stage.tone;
+  writePref(CHAT_TONE_KEY, stage.tone);
+  state.sidePref = 'w';
+  writePref(PLAYER_SIDE_KEY, 'w');
+  const pack = resolvePackById(stage.characterId);
+  state.activePack = pack;
+  state.profile = pack.profile;
+  state.selectedId = pack.profile.id;
+  state.dialogueManager = createDialogueManager(pack.dialogues);
+  state.drawerOpen = false;
+  resetGame({ speak: true, keepGauntlet: true });
+}
+
+function startGauntletMode() {
+  stopArenaLoop();
+  stopDrillTimer();
+  state.arena.open = false;
+  state.drill = null;
+  state.drillChess = null;
+  state.puzzle = null;
+  state.puzzleChess = null;
+  const stages = buildGauntletStages(listAllCharacterProfiles());
+  state.gauntlet = createGauntletState(stages);
+  state.gauntletStats = readGauntletStats();
+  launchGauntletStage();
+}
+
+function exitGauntletMode() {
+  state.gauntlet = null;
+  resetGame();
+}
+
+function handleGauntletGameOver() {
+  if (!state.gauntlet?.active || state.gauntlet.status !== 'playing') return;
+  let outcome = 'draw';
+  if (state.clock.timeoutWinner) {
+    outcome = state.clock.timeoutWinner === state.playerSide ? 'win' : 'loss';
+  } else if (state.chess.isDraw() || state.chess.isStalemate()) {
+    outcome = 'draw';
+  } else {
+    const winner = state.chess.turn() === 'w' ? 'b' : 'w';
+    outcome = winner === state.playerSide ? 'win' : 'loss';
+  }
+  state.gauntlet = resolveGauntletMatch(state.gauntlet, outcome);
+  state.gauntletStats = recordGauntletProgress(state.gauntlet);
+}
+
+// --- v1.9.0: Personal Opening Drill ---
+function stopDrillTimer() {
+  if (state.drillTimer) {
+    window.clearTimeout(state.drillTimer);
+    state.drillTimer = null;
+  }
+}
+
+function scheduleDrillBotStep() {
+  stopDrillTimer();
+  if (!state.drill?.active || state.drill.status !== 'active' || !state.drillChess) return;
+  const line = currentDrillLine(state.drill);
+  const expected = getExpectedDrillMove(state.drill);
+  if (!line || !expected) return;
+  if (expected.color === line.playerSide) return;
+
+  state.drillTimer = window.setTimeout(() => {
+    state.drillTimer = null;
+    if (!state.drill?.active || state.drill.status !== 'active' || !state.drillChess) return;
+    const exp = getExpectedDrillMove(state.drill);
+    if (!exp) return;
+    try {
+      const mv = state.drillChess.move({ from: exp.from, to: exp.to, promotion: exp.promotion || 'q' });
+      state.drill.ply += 1;
+      state.pendingSlide = { from: mv.from, to: mv.to };
+      sound(soundForMove(mv));
+      const curLine = currentDrillLine(state.drill);
+      if (curLine && state.drill.ply >= curLine.moves.length) {
+        state.drill.status = 'line_done';
+        state.drill.completed += 1;
+      }
+      render();
+      if (state.drill.status === 'active') scheduleDrillBotStep();
+    } catch {
+      /* ignore */
+    }
+  }, 360);
+}
+
+function restartCurrentDrillLine() {
+  if (!state.drill?.active) return;
+  stopDrillTimer();
+  const line = currentDrillLine(state.drill);
+  state.drill.ply = 0;
+  state.drill.status = 'active';
+  state.drill.lastWrongSan = '';
+  state.drill.hintShown = false;
+  state.drillChess = new Chess();
+  state.selectedSquare = null;
+  state.pendingPromotion = null;
+  state.flipped = line?.playerSide === 'b';
+  render();
+  scheduleDrillBotStep();
+}
+
+function startOpeningDrill({ side = 'both' } = {}) {
+  stopArenaLoop();
+  stopClock();
+  stopDrillTimer();
+  state.arena.open = false;
+  state.gauntlet = null;
+  state.puzzle = null;
+  state.puzzleChess = null;
+  state.drawerOpen = false;
+  state.drill = createDrillSession(state.profile, { side });
+  restartCurrentDrillLine();
+}
+
+function nextDrillLine() {
+  if (!state.drill?.active || !state.drill.lines.length) return;
+  state.drill.lineIndex = (state.drill.lineIndex + 1) % state.drill.lines.length;
+  restartCurrentDrillLine();
+}
+
+function exitOpeningDrill() {
+  stopDrillTimer();
+  state.drill = null;
+  state.drillChess = null;
+  state.selectedSquare = null;
+  state.pendingPromotion = null;
+  state.flipped = state.playerSide === 'b';
+  render();
+}
+
+function attemptDrillMove(from, to, promotion = 'q', { skipSlide = false } = {}) {
+  if (!state.drill?.active || !state.drillChess || state.drill.status !== 'active') return;
+  const probe = new Chess(state.drillChess.fen());
+  let played = null;
+  try {
+    played = probe.move({ from, to, promotion });
+  } catch {
+    state.selectedSquare = null;
+    updateBoardOnly();
+    return;
+  }
+  const result = evaluateDrillMove(state.drill, played);
+  state.selectedSquare = null;
+  state.pendingPromotion = null;
+
+  if (result.correct) {
+    state.drillChess = probe;
+    state.pendingSlide = skipSlide ? null : { from: played.from, to: played.to };
+    sound(result.finished ? 'promotion' : soundForMove(played));
+    haptic(result.finished ? 'promotion' : 'move');
+    render();
+    if (!result.finished) scheduleDrillBotStep();
+    return;
+  }
+
+  sound('move');
+  haptic('capture');
+  render();
+}
+
+// --- v1.9.0: Chess960 (Fischer Random) ---
+function startChess960Game(id = randomChess960Id()) {
+  const pos = generateChess960Fen(id);
+  state.drawerOpen = false;
+  state.repoStatus = t('chess960.started', { id: pos.id });
+  showToast(state.repoStatus);
+  resetGame({ speak: true, customStartFen: pos.fen, chess960Id: pos.id });
 }
 
 function deleteGame(id) {
@@ -1746,6 +2050,7 @@ function afterMove(move, { evalBefore = null, thinkMs = null, sfBeforeWhite = nu
       state.gameOverRecorded = true;
       recordGameResult();
       recordCompletedGame();
+      handleGauntletGameOver();
     }
     stopClock();
     sound(soundForGameOver(state.chess));
@@ -1864,6 +2169,11 @@ function commitPlayerMove(from, to, promotion = 'q', { evalBefore = null, thinkM
 
 function activeInteractiveChess() {
   if (state.arena?.open) return null;
+  if (state.drill?.active) {
+    const line = currentDrillLine(state.drill);
+    if (state.drill.status !== 'active' || !state.drillChess || !line) return null;
+    return state.drillChess.turn() === line.playerSide ? state.drillChess : null;
+  }
   if (state.puzzle) {
     return state.puzzle.status === 'active' ? state.puzzleChess : null;
   }
@@ -1897,6 +2207,15 @@ function tryMove(square, { fromSquare = null, skipSlide = false } = {}) {
     updateBoardOnly();
     return;
   }
+  if (state.drill?.active) {
+    if (matching.some((m) => m.promotion)) {
+      state.pendingPromotion = { from: origin, to: square, isDrill: true, skipSlide };
+      render();
+      return;
+    }
+    attemptDrillMove(origin, square, 'q', { skipSlide });
+    return;
+  }
   if (state.puzzle) {
     if (matching.some((m) => m.promotion)) {
       state.pendingPromotion = { from: origin, to: square, isPuzzle: true, skipSlide };
@@ -1926,6 +2245,13 @@ function legalTargets() {
 
 function activeBoardArrows() {
   const arrows = [];
+  if (state.drill?.active) {
+    if (state.drill.hintShown && state.drill.status === 'active') {
+      const exp = getExpectedDrillMove(state.drill);
+      if (exp?.from && exp?.to) arrows.push({ from: exp.from, to: exp.to, kind: 'hint' });
+    }
+    return arrows;
+  }
   if (state.puzzle) {
     if (state.puzzle.status !== 'active' && state.puzzle.solution?.from && state.puzzle.solution?.to) {
       arrows.push({ from: state.puzzle.solution.from, to: state.puzzle.solution.to, kind: 'solution' });
@@ -1975,12 +2301,16 @@ async function handleShareScorecard() {
 }
 
 function buildBoardMarkup() {
+  const inDrill = Boolean(state.drill?.active);
   const inPuzzle = Boolean(state.puzzle);
-  const viewing = !inPuzzle && isViewingHistory();
+  const viewing = !inPuzzle && !inDrill && isViewingHistory();
   const displayChess = getDisplayChess();
-  const displayLastMove = inPuzzle
-    ? (state.puzzle.status !== 'active' ? state.puzzle.solution : null)
-    : (viewing ? (state.viewPly > 0 ? state.moves[state.viewPly - 1] : null) : state.lastMove);
+  const drillHistory = inDrill && state.drillChess ? state.drillChess.history({ verbose: true }) : [];
+  const displayLastMove = inDrill
+    ? (drillHistory.length ? drillHistory[drillHistory.length - 1] : null)
+    : inPuzzle
+      ? (state.puzzle.status !== 'active' ? state.puzzle.solution : null)
+      : (viewing ? (state.viewPly > 0 ? state.moves[state.viewPly - 1] : null) : state.lastMove);
   const activeHint = inPuzzle
     ? (state.puzzle.hintShown ? { from: state.puzzle.solution.from, to: null } : null)
     : state.hint;
@@ -2020,7 +2350,7 @@ function renderMain() {
       ? renderDialogueStudio(state)
       : renderAnalysis(state, { reviewKey: movesReviewKey() });
 
-  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}${renderSidebar({ state, savedCharacters, scores, cloudEnabled: cloud.config.enabled, appVersion: APP_VERSION, storageUsage })}<main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column">${inArena ? renderArenaPanel(state, allProfiles) : ''}<div class="match-heading"><div><div class="eyebrow">${inArena ? t('arena.eyebrow') : t('topbar.liveMatch')} / ${openLabel}</div><h2>${inArena ? `<span class="side-chip">♔</span>${escapeHtml(state.arena.whitePack?.profile?.name || t('arena.white'))} <span>vs</span> <span class="side-chip">♚</span>${escapeHtml(state.arena.blackPack?.profile?.name || t('arena.black'))}` : `<span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}`}</h2><p>${escapeHtml(inArena ? t('arena.chatFooter') : localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble(state)}</div><div class="board-frame"><div class="board-shell ${viewing ? 'viewing-history' : ''} ${state.puzzle ? 'puzzle-mode' : ''}">${renderPlayerStrip(state.flipped ? 'w' : 'b', captured, { state, displayChess })}<div class="board-stage">${renderEvalBar({ evalCp, evalMate, flipped: state.flipped })}<div class="chess-board-wrap"><div class="chess-board">${buildBoardMarkup()}</div>${renderBoardArrows(activeBoardArrows(), { flipped: state.flipped })}</div></div>${renderPlayerStrip(state.flipped ? 'b' : 'w', captured, { state, displayChess })}</div>${state.puzzle ? renderPuzzleBanner(state.puzzle) : (viewing ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : '')}<div class="board-caption"><span><i class="turn-dot"></i>${inArena ? (state.arena.thinking ? t('turn.thinking', { name: escapeHtml((state.chess.turn() === 'w' ? state.arena.whitePack : state.arena.blackPack)?.profile?.name || '') }) : (state.arena.running ? t('arena.eyebrow') : t('arena.paused'))) : (state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot'))}</span><div class="board-style-controls">${renderBoardThemePicker(state.boardTheme)}${renderPieceSetPicker(state.pieceSet)}</div><span class="mono tiny board-fen">FEN ${escapeHtml(displayChess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker(state)}${renderGameOver(state, scores)}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" ${canUndo() ? '' : 'disabled'} title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-fen-loader"><span>⌖</span> ${t('action.playFrom')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button extra-action" data-action="toggle-haptics" aria-pressed="${state.hapticsEnabled}"><span>📳</span> ${state.hapticsEnabled ? t('haptics.on') : t('haptics.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}${renderSidebar({ state, savedCharacters, scores, cloudEnabled: cloud.config.enabled, appVersion: APP_VERSION, storageUsage })}<main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column">${inArena ? renderArenaPanel(state, allProfiles) : ''}${renderGauntletBanner(state)}${renderDrillBanner(state)}<div class="match-heading"><div><div class="eyebrow">${inArena ? t('arena.eyebrow') : t('topbar.liveMatch')} / ${openLabel}${state.chess960Id != null ? ` <span class="chess960-pill">${t('chess960.badge', { id: state.chess960Id })}</span> <button type="button" class="chess960-reroll" data-action="start-chess960">🎲 ${t('chess960.new')}</button>` : ''}</div><h2>${inArena ? `<span class="side-chip">♔</span>${escapeHtml(state.arena.whitePack?.profile?.name || t('arena.white'))} <span>vs</span> <span class="side-chip">♚</span>${escapeHtml(state.arena.blackPack?.profile?.name || t('arena.black'))}` : `<span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}`}</h2><p>${escapeHtml(inArena ? t('arena.chatFooter') : localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble(state)}</div><div class="board-frame"><div class="board-shell ${viewing ? 'viewing-history' : ''} ${state.puzzle ? 'puzzle-mode' : ''}">${renderPlayerStrip(state.flipped ? 'w' : 'b', captured, { state, displayChess })}<div class="board-stage">${renderEvalBar({ evalCp, evalMate, flipped: state.flipped })}<div class="chess-board-wrap"><div class="chess-board">${buildBoardMarkup()}</div>${renderBoardArrows(activeBoardArrows(), { flipped: state.flipped })}</div></div>${renderPlayerStrip(state.flipped ? 'b' : 'w', captured, { state, displayChess })}</div>${state.puzzle ? renderPuzzleBanner(state.puzzle) : (viewing ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : '')}<div class="board-caption"><span><i class="turn-dot"></i>${inArena ? (state.arena.thinking ? t('turn.thinking', { name: escapeHtml((state.chess.turn() === 'w' ? state.arena.whitePack : state.arena.blackPack)?.profile?.name || '') }) : (state.arena.running ? t('arena.eyebrow') : t('arena.paused'))) : (state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot'))}</span><div class="board-style-controls">${renderBoardThemePicker(state.boardTheme)}${renderPieceSetPicker(state.pieceSet)}</div><span class="mono tiny board-fen">FEN ${escapeHtml(displayChess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker(state)}${renderGameOver(state, scores)}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" ${canUndo() ? '' : 'disabled'} title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-fen-loader"><span>⌖</span> ${t('action.playFrom')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button extra-action" data-action="toggle-haptics" aria-pressed="${state.hapticsEnabled}"><span>📳</span> ${state.hapticsEnabled ? t('haptics.on') : t('haptics.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock(state)}
 ${renderFenLoader(state)}
 ${state.showSavedGames ? renderSavedGames(state.savedGames) : ''}
@@ -2255,8 +2585,10 @@ app.addEventListener('click', (event) => {
   }
   const promoteType = event.target.closest('[data-promote]')?.dataset.promote;
   if (promoteType && state.pendingPromotion) {
-    const { from, to, evalBefore, thinkMs, skipSlide, isPuzzle } = state.pendingPromotion;
-    if (isPuzzle) {
+    const { from, to, evalBefore, thinkMs, skipSlide, isPuzzle, isDrill } = state.pendingPromotion;
+    if (isDrill) {
+      attemptDrillMove(from, to, promoteType, { skipSlide });
+    } else if (isPuzzle) {
       attemptPuzzleMove(from, to, promoteType, { skipSlide });
     } else {
       commitPlayerMove(from, to, promoteType, { evalBefore, thinkMs, skipSlide });
@@ -2434,6 +2766,48 @@ app.addEventListener('click', (event) => {
     return;
   }
   if (action === 'arena-exit') { exitArenaMode(); return; }
+  const arenaModeBtn = event.target.closest('button[data-arena-mode]')?.dataset.arenaMode;
+  if (arenaModeBtn) { setArenaMode(arenaModeBtn); return; }
+  if (action === 'league-start') { startArenaLeague(); return; }
+  if (action === 'league-next') { advanceArenaLeagueMatch(); return; }
+  if (action === 'toggle-gauntlet') {
+    if (state.gauntlet?.active) exitGauntletMode();
+    else startGauntletMode();
+    return;
+  }
+  if (action === 'gauntlet-next') {
+    if (state.gauntlet?.active) {
+      state.gauntlet = nextGauntletStage(state.gauntlet);
+      launchGauntletStage();
+    }
+    return;
+  }
+  if (action === 'gauntlet-retry') {
+    if (state.gauntlet?.active) {
+      state.gauntlet.status = 'playing';
+      launchGauntletStage();
+    }
+    return;
+  }
+  if (action === 'gauntlet-restart') { startGauntletMode(); return; }
+  if (action === 'gauntlet-exit') { exitGauntletMode(); return; }
+  if (action === 'toggle-drill') {
+    if (state.drill?.active) exitOpeningDrill();
+    else startOpeningDrill();
+    return;
+  }
+  const drillSide = event.target.closest('button[data-drill-side]')?.dataset.drillSide;
+  if (drillSide) { startOpeningDrill({ side: drillSide }); return; }
+  if (action === 'drill-hint') {
+    if (state.drill?.active && state.drill.status === 'active') {
+      state.drill.hintShown = true;
+      render();
+    }
+    return;
+  }
+  if (action === 'drill-next') { nextDrillLine(); return; }
+  if (action === 'drill-exit') { exitOpeningDrill(); return; }
+  if (action === 'start-chess960') { startChess960Game(); return; }
   if (action === 'toggle-storage') {
     state.showStoragePanel = !state.showStoragePanel;
     render();
@@ -2673,6 +3047,10 @@ app.addEventListener('change', (event) => {
   if (event.target.id === 'arena-black-select') {
     state.arena.blackId = event.target.value;
     openArenaMode();
+    return;
+  }
+  if (event.target.dataset?.leagueSlot != null) {
+    updateLeagueSlot(Number(event.target.dataset.leagueSlot), event.target.value);
     return;
   }
   if (event.target.id === 'clock-preset') {

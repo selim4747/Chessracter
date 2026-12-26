@@ -1,20 +1,15 @@
-# Chessracter — Mimari ve Tasarım (v1.8.0)
-
-## Görsel Estetik: Carbon Analysis Lab
-Koyu kömür zeminde kehribar (`#f4b860`) analiz vurguları, 4 tahta renk paleti (Carbon, Turnuva Yeşili, Klasik Ahşap, Gece Mavisi), 3 inline SVG taş seti (Klasik Staunton, Modern Pixel, Neo Minimal) ve tahta üstü taktik SVG ok katmanı.
+# Chessracter — Mimari ve Tasarım (v1.9.0)
 
 ## Modüler Dosya Mimarisi
 
 ### Arayüz Katmanı (`src/ui/`)
-- **`src/ui/helpers.js`:** Biçimlendirme, HTML kaçış, değerlendirme etiketi ve lokalizasyon yardımcıları.
-- **`src/ui/board.js`:** Tahta kareleri, dikey Eval Bar, alınan taş şeritleri, tahta teması & taş seti seçici, terfi penceresi, FEN/PGN yükleyici, hata bulmacası şeridi, Bot vs Bot Arena paneli ve karne paylaşım destekli oyun sonu kartı.
-- **`src/ui/sidebar.js`:** Karakter kartları, Arena başlatıcı, Chess.com/Lichess çekici, depolama kotası göstergesi ve 5 dokunuşlu gizli geliştirici tetikleyicisi.
-- **`src/ui/chat.js`:** Tek botlu ve iki botlu canlı diyalog akışı + Stockfish MultiPV kartı.
-- **`src/ui/inspector.js`:** DNA Profili + Avatar/DNA Editörü, Diyalog Stüdyosu ve Karne Paylaş düğmeli Stockfish Oyun Analizi.
+- **`src/ui/board.js`:** Tahta kareleri, Eval Bar, alınan taş şeritleri, tahta & taş stili seçicileri, **1v1 Düello + 4'lü Mini Lig Arena paneli**, **Gauntlet Boss Merdiveni**, **Kişisel Açılış Drill şeridi** ve Karne Paylaş destekli oyun sonu kartı.
+- **`src/ui/sidebar.js`:** 2x2 Oyun Modları başlatıcıları (`Bot Arenası`, `Boss Merdiveni`, `Açılış Drill`, `Chess960`), karakter kartları, çevrimiçi PGN çekici, 5 MB depolama kotası göstergesi ve 5 dokunuşlu gizli debug tetikleyicisi.
+- **`src/ui/chat.js`, `inspector.js`, `helpers.js`:** Canlı sohbet, Stockfish MultiPV kartı, DNA/Avatar editörü, Diyalog Stüdyosu ve tam Stockfish Oyun Analizi.
 
-### Çekirdek Motor ve Veri Katmanı (`src/lib/` & `src/data/`)
-- **`src/lib/arrows.js`:** Tahta üstü düz ve L-şekilli at SVG ok üreticisi + SAN→ok dönüştürücü.
-- **`src/lib/pieces.js`:** Klasik Staunton, Modern Pixel ve Neo Minimal inline SVG taş motoru.
-- **`src/lib/scorecard.js`:** Sıfır bağımlılıklı HTML5 Canvas PNG maç karnesi üretici ve Web Share / indirme dışa aktarıcısı.
-- **`src/lib/debug.js`:** Arka planda sessiz çalışan, 5 dokunuşla açılıp gizlenen geliştirici log konsolu.
-- **`src/main.js`, `engine.js`, `bot.js`, `arena.js`, `training.js`, `quota.js`, `backnav.js`, `exporter.js`, `analyzer.js`, `openings.js`, `online.js`, `coach.js`, `dialogue.js`, `events.js`, `captured.js`, `sound.js`, `haptics.js`, `tts.js`, `storage.js`, `cloud.js`:** Çekirdek satranç, analiz ve senkronizasyon modülleri.
+### Çekirdek Motor ve Modlar (`src/lib/`)
+- **`src/lib/arena.js`:** 1v1 düello + 4'lü round-robin Mini Lig fikstür ve puan durumu motoru.
+- **`src/lib/gauntlet.js`:** Artan zorluklu Boss Merdiveni aşama ve rozet kayıt yöneticisi.
+- **`src/lib/drill.js`:** Karakterin açılış kitabından etkileşimli açılış pratiği üretici ve doğrulayıcı.
+- **`src/lib/chess960.js`:** Resmi Scharnagl `#000–#959` Fischer Random konum üreticisi.
+- **`src/lib/arrows.js`, `pieces.js`, `scorecard.js`, `debug.js`, `engine.js`, `bot.js`, `training.js`, `quota.js`, `backnav.js`, `exporter.js`, ...:** Çekirdek satranç, görsel oklar, taş setleri, PNG karne ve altyapı modülleri.

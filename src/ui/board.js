@@ -1,7 +1,9 @@
 import { avatarSvg } from '../lib/avatar.js';
 import { moodClass, moodLabel } from '../lib/dialogue.js';
 import { t } from '../lib/i18n.js';
-import { ARENA_SPEEDS } from '../lib/arena.js';
+import { ARENA_SPEEDS, computeLeagueStandings } from '../lib/arena.js';
+import { currentDrillLine } from '../lib/drill.js';
+import { currentGauntletStage } from '../lib/gauntlet.js';
 import { PIECE_SETS, pieceSvg } from '../lib/pieces.js';
 import {
   BOARD_THEMES,
@@ -134,6 +136,7 @@ export function renderClock(state) {
 }
 
 export function renderGameOver(state, scores = {}) {
+  if (state.drill?.active) return '';
   const isOver = state.chess.isGameOver() || state.clock.timeoutWinner;
   if (!isOver) return '';
   if (state.arena?.open) {
@@ -142,7 +145,30 @@ export function renderGameOver(state, scores = {}) {
     const isDraw = state.chess.isDraw() || state.chess.isStalemate();
     const winnerName = state.chess.turn() === 'w' ? bName : wName;
     const title = isDraw ? t('gameover.draw') : t('arena.winner', { name: winnerName });
-    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>♔ ${escapeHtml(wName)} vs ♚ ${escapeHtml(bName)}</p><div class="gameover-actions"><button type="button" class="primary-button" data-action="arena-start">${t('arena.newDuel')}</button><button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div></div>`;
+    const inLeague = state.arena.mode === 'league' && state.arena.league;
+    const primaryBtn = inLeague && !state.arena.league.finished
+      ? `<button type="button" class="primary-button" data-action="league-next">${t('league.nextMatch')}</button>`
+      : inLeague
+        ? `<button type="button" class="primary-button" data-action="league-start">${t('league.start')}</button>`
+        : `<button type="button" class="primary-button" data-action="arena-start">${t('arena.newDuel')}</button>`;
+    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>♔ ${escapeHtml(wName)} vs ♚ ${escapeHtml(bName)}</p><div class="gameover-actions">${primaryBtn}<button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div></div>`;
+  }
+  if (state.gauntlet?.active) {
+    const g = state.gauntlet;
+    const stage = currentGauntletStage(g);
+    const title = g.status === 'champion'
+      ? t('gauntlet.champion', { clears: state.gauntletStats?.clears || 1 })
+      : g.status === 'stage_won'
+        ? t('gauntlet.wonStage', { name: stage?.name || '' })
+        : g.status === 'stage_draw'
+          ? t('gauntlet.drawStage')
+          : t('gauntlet.lostStage');
+    const primaryBtn = g.status === 'stage_won'
+      ? `<button type="button" class="primary-button" data-action="gauntlet-next">${t('gauntlet.next')}</button>`
+      : g.status === 'stage_draw'
+        ? `<button type="button" class="primary-button" data-action="gauntlet-retry">${t('gauntlet.retryStage')}</button>`
+        : `<button type="button" class="primary-button" data-action="gauntlet-restart">${t('gauntlet.restart')}</button>`;
+    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>${escapeHtml(stage?.name || state.profile.name)}</p><div class="gameover-actions">${primaryBtn}<button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="gauntlet-exit">${t('gauntlet.exit')}</button></div></div></div>`;
   }
   let result = '';
   if (state.clock.timeoutWinner) result = state.clock.timeoutWinner === 'w' ? t('gameover.whiteWins') : t('gameover.blackWins');
@@ -209,17 +235,58 @@ export function renderPuzzleBanner(puzzle) {
 export function renderArenaPanel(state, allProfiles = []) {
   const arena = state.arena;
   if (!arena?.open) return '';
-  const optionsHtml = (selectedId) => allProfiles
-    .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
-    .join('');
+  const optionsHtml = (selectedId, allowEmpty = false) => {
+    const emptyOpt = allowEmpty ? `<option value="" ${!selectedId ? 'selected' : ''}>${t('league.emptySlot')}</option>` : '';
+    return emptyOpt + allProfiles
+      .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
+      .join('');
+  };
+  const mode = arena.mode === 'league' ? 'league' : 'duel';
   const isOver = state.chess.isGameOver();
   const hasMoves = state.moves.length > 0;
+  const nameMap = Object.fromEntries(allProfiles.map((p) => [p.id, p.name]));
+
+  const modeTabs = `<div class="arena-mode-tabs" role="group"><button type="button" class="trigger-button ${mode === 'duel' ? 'active' : ''}" data-arena-mode="duel">${t('arena.tabDuel')}</button><button type="button" class="trigger-button ${mode === 'league' ? 'active' : ''}" data-arena-mode="league">🏆 ${t('arena.tabLeague')}</button></div>`;
+
+  if (mode === 'league') {
+    const league = arena.league;
+    const roster = league?.roster || [];
+    const standings = league ? computeLeagueStandings(league, nameMap) : [];
+    const totalFixtures = league?.fixtures?.length || 0;
+    const doneCount = (league?.fixtures || []).filter((f) => f.result).length;
+    const champion = league?.finished && standings.length ? standings[0] : null;
+    const playBtn = arena.running
+      ? `<button type="button" class="ghost-button" data-action="arena-pause">⏸ ${t('arena.pause')}</button>`
+      : (hasMoves && !isOver
+        ? `<button type="button" class="primary-button" data-action="arena-resume">▶ ${t('arena.resume')}</button>`
+        : (league && !league.finished && doneCount > 0
+          ? `<button type="button" class="primary-button" data-action="league-next">${t('league.nextMatch')}</button>`
+          : `<button type="button" class="primary-button" data-action="league-start">🏆 ${t('league.start')}</button>`));
+
+    const slotsHtml = [0, 1, 2, 3].map((idx) => `<label class="league-slot"><span>${t('league.slot', { n: idx + 1 })}</span><select data-league-slot="${idx}" ${arena.running ? 'disabled' : ''}>${optionsHtml(roster[idx] || '', idx === 3)}</select></label>`).join('');
+
+    const tableHtml = standings.length
+      ? `<table class="league-table"><thead><tr><th>#</th><th>${t('league.colBot')}</th><th>${t('league.colP')}</th><th>${t('league.colW')}</th><th>${t('league.colD')}</th><th>${t('league.colL')}</th><th>${t('league.colPts')}</th></tr></thead><tbody>${standings.map((r, i) => `<tr class="${i === 0 && champion ? 'champ' : ''}"><td>${i + 1}</td><td>${escapeHtml(r.name)}</td><td>${r.played}</td><td>${r.wins}</td><td>${r.draws}</td><td>${r.losses}</td><td><b>${r.points}</b></td></tr>`).join('')}</tbody></table>`
+      : '';
+
+    return `<section class="arena-panel league-mode"><div class="arena-head"><div><span class="eyebrow">${t('arena.eyebrow')}</span><h3>${t('league.title')}</h3></div><div class="arena-head-right">${modeTabs}<button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div>
+      <div class="league-roster">${slotsHtml}</div>
+      ${champion ? `<div class="league-champion">${escapeHtml(t('league.champion', { name: champion.name, pts: champion.points }))}</div>` : (totalFixtures ? `<div class="league-progress mono tiny">${t('league.progress', { cur: Math.min(totalFixtures, doneCount + (league.finished ? 0 : 1)), total: totalFixtures })}</div>` : '')}
+      ${tableHtml}
+      <div class="arena-controls">
+        ${playBtn}
+        <button type="button" class="ghost-button" data-action="arena-step" ${arena.running || arena.thinking || isOver || league?.finished ? 'disabled' : ''}>⏭ ${t('arena.step')}</button>
+        <div class="arena-speed" role="group" aria-label="${t('arena.speed')}"><span>${t('arena.speed')}:</span>${ARENA_SPEEDS.map((s) => `<button type="button" class="trigger-button ${arena.speedMs === s.ms ? 'active' : ''}" data-arena-speed="${s.ms}">${s.label}</button>`).join('')}</div>
+      </div>
+    </section>`;
+  }
+
   const playAction = arena.running
     ? `<button type="button" class="ghost-button" data-action="arena-pause">⏸ ${t('arena.pause')}</button>`
     : (hasMoves && !isOver
       ? `<button type="button" class="primary-button" data-action="arena-resume">▶ ${t('arena.resume')}</button>`
       : `<button type="button" class="primary-button" data-action="arena-start">⚔ ${t('arena.start')}</button>`);
-  return `<section class="arena-panel"><div class="arena-head"><div><span class="eyebrow">${t('arena.eyebrow')}</span><h3>${t('arena.title')}</h3></div><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div>
+  return `<section class="arena-panel"><div class="arena-head"><div><span class="eyebrow">${t('arena.eyebrow')}</span><h3>${t('arena.title')}</h3></div><div class="arena-head-right">${modeTabs}<button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div>
     <div class="arena-fighters">
       <label class="arena-fighter"><span>♔ ${t('arena.white')}</span><select id="arena-white-select" ${arena.running ? 'disabled' : ''}>${optionsHtml(arena.whiteId)}</select></label>
       <button type="button" class="arena-swap-btn" data-action="arena-swap" title="${t('arena.swap')}" ${arena.running ? 'disabled' : ''}>⇄</button>
@@ -230,5 +297,50 @@ export function renderArenaPanel(state, allProfiles = []) {
       <button type="button" class="ghost-button" data-action="arena-step" ${arena.running || arena.thinking || isOver ? 'disabled' : ''}>⏭ ${t('arena.step')}</button>
       <div class="arena-speed" role="group" aria-label="${t('arena.speed')}"><span>${t('arena.speed')}:</span>${ARENA_SPEEDS.map((s) => `<button type="button" class="trigger-button ${arena.speedMs === s.ms ? 'active' : ''}" data-arena-speed="${s.ms}">${s.label}</button>`).join('')}</div>
     </div>
+  </section>`;
+}
+
+export function renderGauntletBanner(state) {
+  const g = state.gauntlet;
+  if (!g?.active) return '';
+  const stage = currentGauntletStage(g);
+  const stepsHtml = g.stages.map((s, idx) => {
+    const cls = idx < g.wins ? 'done' : idx === g.stageIndex ? 'current' : '';
+    return `<span class="gauntlet-step ${cls}" style="--boss-accent:${escapeHtml(s.accent)}"><b>${escapeHtml(s.badge)}</b> ${escapeHtml(s.name)}</span>`;
+  }).join('');
+  return `<section class="mode-banner gauntlet-banner">
+    <div class="mode-banner-head">
+      <div><span class="eyebrow">${t('gauntlet.eyebrow')}</span><p>${escapeHtml(t('gauntlet.stage', { cur: g.stageIndex + 1, total: g.stages.length, name: stage?.name || '', diff: t(`difficulty.${stage?.difficulty || 'medium'}`) }))}</p></div>
+      <button type="button" class="ghost-button" data-action="gauntlet-exit">${t('gauntlet.exit')}</button>
+    </div>
+    <div class="gauntlet-steps">${stepsHtml}</div>
+  </section>`;
+}
+
+export function renderDrillBanner(state) {
+  const d = state.drill;
+  if (!d?.active) return '';
+  const line = currentDrillLine(d);
+  const total = line?.moves?.length || 0;
+  const done = d.status === 'line_done';
+  const statusClass = done ? 'solved' : d.lastWrongSan ? 'wrong' : '';
+  const msg = done
+    ? t('drill.done', { streak: d.streak })
+    : d.lastWrongSan
+      ? t('drill.wrong', { tried: d.lastWrongSan })
+      : t('drill.prompt', { opening: line?.opening || '', ply: d.ply, total });
+  const sideBtns = ['both', 'w', 'b'].map((s) => {
+    const label = s === 'both' ? t('drill.sideAll') : s === 'w' ? `♔ ${t('side.w')}` : `♚ ${t('side.b')}`;
+    return `<button type="button" class="trigger-button ${d.sidePref === s ? 'active' : ''}" data-drill-side="${s}">${label}</button>`;
+  }).join('');
+  return `<section class="mode-banner drill-banner ${statusClass}">
+    <div class="mode-banner-head">
+      <div><span class="eyebrow">${t('drill.eyebrow')} · ${escapeHtml(t('drill.streak', { n: d.streak }))}</span><p>${escapeHtml(msg)}</p></div>
+      <div class="drill-actions">
+        ${!done ? `<button type="button" class="ghost-button" data-action="drill-hint">${t('puzzle.hint')}</button>` : `<button type="button" class="primary-button" data-action="drill-next">${t('drill.nextLine')}</button>`}
+        <button type="button" class="ghost-button" data-action="drill-exit">${t('drill.exit')}</button>
+      </div>
+    </div>
+    <div class="drill-controls"><div class="drill-side-switch" role="group">${sideBtns}</div><button type="button" class="ghost-button" data-action="drill-next">${t('drill.nextLine')}</button></div>
   </section>`;
 }

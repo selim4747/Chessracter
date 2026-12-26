@@ -14,6 +14,8 @@ export function hasActiveOverlay(state = {}) {
     state.showStoragePanel ||
     state.editingDna ||
     state.puzzle ||
+    state.drill?.active ||
+    state.gauntlet?.active ||
     state.arena?.open ||
     viewingHistory
   );
@@ -57,6 +59,16 @@ export function dismissTopOverlay(state) {
     state.puzzleChess = null;
     state.selectedSquare = null;
     return 'puzzle';
+  }
+  if (state.drill?.active) {
+    state.drill = null;
+    state.drillChess = null;
+    state.selectedSquare = null;
+    return 'drill';
+  }
+  if (state.gauntlet?.active) {
+    state.gauntlet = null;
+    return 'gauntlet';
   }
   if (state.arena?.open) {
     state.arena.running = false;

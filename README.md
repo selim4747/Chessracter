@@ -1,17 +1,16 @@
-# Chessracter (v1.8.0)
+# Chessracter (v1.9.0)
 
-Chessracter is a local-first, bilingual (TR/EN) chess character laboratory for web, PWA, and Android (Capacitor). It extracts opening and playstyle DNA from up to 100 PGN games—or pulls them in one click from Chess.com / Lichess—runs a persistent Stockfish.js WASM engine locally, draws tactical SVG arrows, offers 3 custom inline piece sets, generates shareable PNG match scorecards, and pits characters against each other in a live Bot vs Bot Arena.
+Chessracter is a local-first, bilingual (TR/EN) chess character laboratory for web, PWA, and Android (Capacitor). It builds playable chess DNA profiles from PGNs or one-click Chess.com/Lichess imports, runs persistent Stockfish.js WASM locally, and delivers tournament & mastery modes for solo training and bot duels.
 
 ## Key Features
 
-- **Hybrid Stockfish WASM + DNA Engine:** Persistent Stockfish Web Worker generates MultiPV candidate moves (`Easy` / `Medium` / `Hard`) weighted by each character's aggressiveness, trade preference, tactical sharpness, blunder rate, and personal PGN opening book.
-- **Visual Intelligence (v1.8.0):**
-  - **SVG Tactical Arrows:** Straight and L-shaped knight arrows overlaid on the board for Hints, Stockfish best moves during replay, and puzzle solutions.
-  - **3 Inline Piece Sets:** Switch instantly between **Classic Staunton**, **Modern Pixel**, and **Neo Minimal** pieces alongside 4 board themes.
-  - **Shareable PNG Match Scorecard:** Export a Carbon Analysis Lab match card with accuracy bars, opening info, and the bot's final quote via Web Share API or PNG download.
-  - **Stealth Developer Console:** Silent error/click logger hidden by default; tap the sidebar version label **5 times** to unlock or hide.
-- **Bot vs Bot Arena & Training Lab:** 1v1 live bot duels with two-way banter, FEN/PGN "Play from Position", Stockfish "Fix Your Mistake" puzzles, and DNA/Avatar editor.
-- **Storage Quota Shield & Cloud Sync:** Live 5 MB `localStorage` meter, `QuotaExceededError` guards, safe pruning, and optional Supabase RLS sync.
+- **Tournament & Mastery Modes (v1.9.0):**
+  - **4-Bot Arena Mini League:** Round-robin tournament for 3–4 characters with live standings (`P / W / D / L / Pts`), automatic fixture progression, two-way banter, and League Champion trophy.
+  - **Gauntlet Boss Ladder:** Escalating boss sequence (`Milo [Easy] → Vera [Medium] → Selim125 [Hard]` + custom Shadow Boss) with streak tracking and saved completion badges.
+  - **Personal Opening Drill:** Interactive repertoire trainer generated from any character's opening fingerprint with SVG hint arrows and streak counter.
+  - **Chess960 (Fischer Random):** Official Scharnagl `#000–#959` back-rank generator integrated with replay, Stockfish eval, and saved games.
+- **Visual Intelligence (v1.8.0):** Straight + L-shaped knight SVG tactical arrows, 3 inline SVG piece sets (**Classic Staunton**, **Modern Pixel**, **Neo Minimal**), 4 board themes, shareable 960×540 PNG Match Scorecards, and a stealth 5-tap developer console.
+- **Training Lab & Storage Shield:** FEN/PGN "Play from Position", Stockfish "Fix Your Mistake" mini-puzzles, DNA & Avatar editor, 5 MB `localStorage` quota shield, and optional Supabase RLS cloud sync.
 
 ## Development
 
