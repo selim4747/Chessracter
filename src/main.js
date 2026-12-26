@@ -20,6 +20,7 @@ import { hapticForGameOver, hapticForMove, triggerHaptic } from './lib/haptics.j
 import { speakDialogue, stopSpeaking } from './lib/tts.js';
 import { ACTIVE_CHARACTER_KEY, MAX_SAVED_CHARACTERS, SAVED_CHARACTERS_KEY, createBundle, mergeSavedCharacters, normalizePack, parseBundle } from './lib/storage.js';
 import { createBackNavController, dismissTopOverlay } from './lib/backnav.js';
+import { debugLog, initDebugConsole } from './lib/debug.js';
 import { applyCharacterEdits, buildMistakePuzzle, evaluatePuzzleAttempt, parsePlayFromInput } from './lib/training.js';
 import { arenaSpeedMs, createArenaState, pickArenaDefaultOpponents, scaleProfileForDifficulty } from './lib/arena.js';
 import { measureStorageUsage, pruneOldCharacters, pruneOldGames, safeSetItem } from './lib/quota.js';
@@ -31,7 +32,7 @@ import { renderAnalysis, renderDNA, renderDialogueStudio } from './ui/inspector.
 import './styles.css';
 
 const app = document.querySelector('#app');
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.3';
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -190,10 +191,12 @@ const cloud = createCloud();
 const backNav = createBackNavController({
   getState: () => state,
   onDismiss: (layer) => {
+    debugLog('BACKNAV', 'dismissed', { layer });
     if (layer === 'arena') stopArenaLoop();
     render();
   }
 });
+initDebugConsole({ getState: () => state });
 
 function sound(name) {
   if (state.soundEnabled) playSound(name);
@@ -839,6 +842,7 @@ async function runFullStockfishReview() {
 }
 
 function resetGame({ speak = true } = {}) {
+  debugLog('RESET', 'called', { moves: state.moves.length, arena: state.arena?.open, botThink: state.botThinking });
   stopArenaLoop();
   state.arena.open = false;
   state.gameEpoch += 1;
@@ -895,6 +899,7 @@ function canUndo() {
 }
 
 function undoMove() {
+  debugLog('UNDO', 'called', { moves: state.moves.length, botThink: state.botThinking, side: state.playerSide, turn: state.chess.turn(), arena: state.arena?.open, puzzle: Boolean(state.puzzle) });
   // Puzzle mode: reset the current puzzle attempt cleanly without touching the live game.
   if (state.puzzle) {
     state.puzzleChess = new Chess(state.puzzle.fen);
@@ -2172,9 +2177,20 @@ function handleCharacterImport(file) {
 let suppressNextClick = false;
 
 app.addEventListener('click', (event) => {
+  const dbgAction = event.target.closest?.('[data-action]')?.dataset?.action || '';
+  const dbgSq = event.target.closest?.('[data-square]')?.dataset?.square || '';
   if (suppressNextClick) {
+    debugLog('CLICK_BLOCKED', 'suppressNextClick=true', { action: dbgAction, sq: dbgSq }, 'warn');
     suppressNextClick = false;
     return;
+  }
+  if (dbgAction || !dbgSq) {
+    debugLog('CLICK', dbgAction || event.target?.tagName || 'unknown', {
+      cls: String(event.target?.className || '').slice(0, 32),
+      disabled: Boolean(event.target.closest?.('button')?.disabled),
+      botThink: state.botThinking,
+      moves: state.moves.length
+    });
   }
   const promoteType = event.target.closest('[data-promote]')?.dataset.promote;
   if (promoteType && state.pendingPromotion) {
