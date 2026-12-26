@@ -87,7 +87,7 @@ test('v1.9.0 Gauntlet Boss Ladder escalates difficulty and crowns champion after
   assert.equal(g.wins, 1);
 
   g = nextGauntletStage(g);
-  assert.equal(currentGauntletStage(g).characterId, 'vera');
+  assert.equal(currentGauntletStage(g).characterId, 'nova');
 
   g = resolveGauntletMatch(g, 'win');
   assert.equal(g.status, 'champion');

@@ -1051,7 +1051,7 @@ export const CHARACTER_PACKS = {
         "aggressiveness": 0.38,
         "tradePreference": 0.74,
         "blunderRate": 0.07,
-        "tacticalSharpness": 0.72
+        "tacticalSharpness": 0.71
       },
       "styleTraits": {
         "queenTradeBonus": 0.22,

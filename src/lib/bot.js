@@ -269,7 +269,7 @@ export function chooseBotMoveFromCandidates(
     if (move.promotion) styleBonus += 0.45;
     if (isCastle) styleBonus += Math.max(-0.12, 0.12 + (1 - aggression) * 0.26 - (Number(traits.antiCastle) || 0));
     if (move.piece === 'n' && traits.knightAffinity) styleBonus += Number(traits.knightAffinity);
-    if (traits.flankRaid && ['a', 'b', 'g', 'h'].includes(move.to[0])) styleBonus += Number(traits.flankRaid);
+    if (!inEndgame && traits.flankRaid && ['a', 'b', 'g', 'h'].includes(move.to[0])) styleBonus += Number(traits.flankRaid);
     if (traits.centerPush && ['d', 'e', 'c', 'f'].includes(move.to[0]) && ['4', '5'].includes(move.to[1])) {
       styleBonus += Number(traits.centerPush);
     }
@@ -326,7 +326,7 @@ export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}
   const sharpness = clamp01(stats.tacticalSharpness);
   const blunder = clamp01(stats.blunderRate, 0.05);
   const inEndgame = boardPieceCount(chess) <= 14;
-  const book = findBookMove(chess, profile, { weighted: true, random });
+  const book = findBookMove(chess, profile);
   const scored = legal.map((move) => {
     const capturedValue = move.captured ? PIECE_VALUE[move.captured] || 0 : 0;
     const check = move.san.includes('+') || move.san.includes('#');
