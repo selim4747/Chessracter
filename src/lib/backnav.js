@@ -1,5 +1,6 @@
 // Manages Android hardware Back button (Capacitor) and browser/PWA popstate
 // so pressing Back closes open overlays/drawers instead of exiting the app.
+// Never calls history.back() on UI-triggered closes to avoid async popstate races on Android WebView.
 
 export function hasActiveOverlay(state = {}) {
   const viewingHistory = state.viewPly != null && Array.isArray(state.moves) && state.viewPly < state.moves.length;
@@ -14,7 +15,6 @@ export function hasActiveOverlay(state = {}) {
     state.editingDna ||
     state.puzzle ||
     state.arena?.open ||
-    state.showMoreActions ||
     viewingHistory
   );
 }
@@ -85,13 +85,15 @@ export function createBackNavController({
   capacitorApp = typeof window !== 'undefined' ? window?.Capacitor?.Plugins?.App : null
 } = {}) {
   let guardActive = false;
-  let ignoringPop = false;
   let capHandle = null;
 
   const historyApi = windowObj?.history || null;
+  const isNativeCapacitor = Boolean(capacitorApp && typeof capacitorApp.addListener === 'function');
 
   function sync() {
-    if (!historyApi) return;
+    // On native Capacitor Android, hardware Back is handled directly by backButton listener;
+    // avoid mutating WebView history stack.
+    if (!historyApi || isNativeCapacitor) return;
     const open = hasActiveOverlay(getState?.());
     if (open && !guardActive) {
       try {
@@ -101,29 +103,26 @@ export function createBackNavController({
         /* sandboxed history */
       }
     } else if (!open && guardActive) {
+      // Clear guard flag cleanly without calling async history.back(), which can swallow taps.
       guardActive = false;
-      if (historyApi.state?.chessracterOverlay && typeof historyApi.back === 'function') {
-        ignoringPop = true;
-        try {
-          historyApi.back();
-        } catch {
-          ignoringPop = false;
+      try {
+        if (historyApi.state?.chessracterOverlay && typeof historyApi.replaceState === 'function') {
+          const nextState = { ...historyApi.state };
+          delete nextState.chessracterOverlay;
+          historyApi.replaceState(nextState, '');
         }
+      } catch {
+        /* ignore */
       }
     }
   }
 
   function handlePopState() {
-    if (ignoringPop) {
-      ignoringPop = false;
-      return;
-    }
     guardActive = false;
     const state = getState?.();
     const dismissed = dismissTopOverlay(state);
     if (dismissed) {
       onDismiss?.(dismissed);
-      // If another overlay layer is still open underneath, arm a fresh guard entry.
       sync();
     }
   }
@@ -133,7 +132,6 @@ export function createBackNavController({
     const dismissed = dismissTopOverlay(state);
     if (dismissed) {
       onDismiss?.(dismissed);
-      sync();
       return true;
     }
     if (!canGoBack && typeof capacitorApp?.minimizeApp === 'function') {
@@ -147,7 +145,7 @@ export function createBackNavController({
     windowObj.addEventListener('popstate', handlePopState);
   }
 
-  if (capacitorApp && typeof capacitorApp.addListener === 'function') {
+  if (isNativeCapacitor) {
     try {
       capHandle = capacitorApp.addListener('backButton', handleHardwareBack);
     } catch {

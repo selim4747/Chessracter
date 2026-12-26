@@ -31,7 +31,7 @@ import { renderAnalysis, renderDNA, renderDialogueStudio } from './ui/inspector.
 import './styles.css';
 
 const app = document.querySelector('#app');
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.1';
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
