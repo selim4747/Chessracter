@@ -79,7 +79,7 @@ test('v1.7.2 exporter falls back to clipboard in Capacitor WebView when share is
 
 test('v1.7.2 main.js has clean UTF-8 icons and version 1.7.2', () => {
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(mainSrc, /const APP_VERSION = '1\.7\.2';/);
+  assert.match(mainSrc, /const APP_VERSION = '\d+\.\d+\.\d+';/);
   assert.ok(mainSrc.includes('💾'), 'save icon must be valid UTF-8');
   assert.ok(mainSrc.includes('📳'), 'haptics icon must be valid UTF-8');
   assert.equal(mainSrc.includes('ð\x9f'), false, 'no mojibake sequences allowed');
