@@ -695,3 +695,15 @@ html[data-board-theme="midnight"]:not(.mono-theme) {
 /* Mobile Toast Notification (v1.7.2) */
 .app-toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 95; max-width: min(90vw, 420px); padding: 9px 15px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line)); background: rgba(14, 19, 24, .95); color: #eef5f6; font: 500 11.5px 'DM Sans', sans-serif; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); pointer-events: none; text-align: center; animation: toastIn .18s ease-out; }
 @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* v1.8.0 Visual Intelligence: SVG Arrows, Piece Sets & Hidden Debug Trigger */
+.chess-board-wrap { position: relative; width: 100%; }
+.board-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .42)); }
+.board-style-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.piece-set-picker { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255, 255, 255, .03); }
+.piece-set-btn { border: 0; background: transparent; color: var(--muted); font: 600 9px 'IBM Plex Mono', monospace; padding: 3px 6px; border-radius: 4px; cursor: pointer; transition: .14s; }
+.piece-set-btn:hover { color: var(--text); }
+.piece-set-btn.active { background: color-mix(in srgb, var(--amber) 20%, transparent); color: var(--amber); }
+.piece-set-pixel { image-rendering: pixelated; }
+.version-secret-btn { border: 0; background: transparent; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+.version-secret-btn:active { color: var(--amber); }

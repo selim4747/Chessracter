@@ -416,7 +416,17 @@ const DICT = {
     'storage.pruneChars': 'Eski karakterleri temizle',
     'storage.prunedGames': '{count} eski maç temizlendi',
     'storage.prunedChars': '{count} eski karakter temizlendi',
-    'storage.nothingToPrune': 'Temizlenecek eski kayıt yok'
+    'storage.nothingToPrune': 'Temizlenecek eski kayıt yok',
+    'pieceSet.label': 'Taş stili',
+    'pieceSet.staunton': 'Klasik',
+    'pieceSet.pixel': 'Pixel',
+    'pieceSet.minimal': 'Minimal',
+    'scorecard.share': 'Karne paylaş',
+    'scorecard.shared': 'Maç karnesi paylaşıldı',
+    'scorecard.downloaded': 'Maç karnesi PNG indirildi',
+    'scorecard.failed': 'Karne oluşturulamadı',
+    'debug.unlocked': 'Gizli geliştirici konsolu açıldı',
+    'debug.hidden': 'Geliştirici konsolu gizlendi'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -832,7 +842,17 @@ const DICT = {
     'storage.pruneChars': 'Prune old characters',
     'storage.prunedGames': 'Pruned {count} old games',
     'storage.prunedChars': 'Pruned {count} old characters',
-    'storage.nothingToPrune': 'No older records to prune'
+    'storage.nothingToPrune': 'No older records to prune',
+    'pieceSet.label': 'Piece style',
+    'pieceSet.staunton': 'Classic',
+    'pieceSet.pixel': 'Pixel',
+    'pieceSet.minimal': 'Minimal',
+    'scorecard.share': 'Share card',
+    'scorecard.shared': 'Match scorecard shared',
+    'scorecard.downloaded': 'Match scorecard PNG downloaded',
+    'scorecard.failed': 'Could not create scorecard',
+    'debug.unlocked': 'Hidden developer console unlocked',
+    'debug.hidden': 'Developer console hidden'
   }
 };
 

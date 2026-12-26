@@ -2,7 +2,7 @@ import { avatarSvg } from '../lib/avatar.js';
 import { moodClass, moodLabel } from '../lib/dialogue.js';
 import { t } from '../lib/i18n.js';
 import { ARENA_SPEEDS } from '../lib/arena.js';
-import { pieceSvg } from '../lib/pieces.js';
+import { PIECE_SETS, pieceSvg } from '../lib/pieces.js';
 import {
   BOARD_THEMES,
   escapeHtml,
@@ -84,6 +84,10 @@ export function renderBoardThemePicker(boardTheme) {
   return `<div class="board-theme-picker" role="group" aria-label="${t('boardTheme.label')}">${BOARD_THEMES.map((id) => `<button type="button" class="board-swatch swatch-${id} ${boardTheme === id ? 'active' : ''}" data-board-theme="${id}" title="${escapeHtml(t(`boardTheme.${id}`))}" aria-label="${escapeHtml(t(`boardTheme.${id}`))}" aria-pressed="${boardTheme === id}"></button>`).join('')}</div>`;
 }
 
+export function renderPieceSetPicker(pieceSet = 'staunton') {
+  return `<div class="piece-set-picker" role="group" aria-label="${t('pieceSet.label')}">${PIECE_SETS.map((id) => `<button type="button" class="piece-set-btn ${pieceSet === id ? 'active' : ''}" data-piece-set="${id}" aria-pressed="${pieceSet === id}">${t(`pieceSet.${id}`)}</button>`).join('')}</div>`;
+}
+
 export function renderPromotionPicker(state) {
   if (!state.pendingPromotion) return '';
   const options = ['q', 'r', 'b', 'n'];
@@ -138,14 +142,14 @@ export function renderGameOver(state, scores = {}) {
     const isDraw = state.chess.isDraw() || state.chess.isStalemate();
     const winnerName = state.chess.turn() === 'w' ? bName : wName;
     const title = isDraw ? t('gameover.draw') : t('arena.winner', { name: winnerName });
-    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>♔ ${escapeHtml(wName)} vs ♚ ${escapeHtml(bName)}</p><div class="gameover-actions"><button type="button" class="primary-button" data-action="arena-start">${t('arena.newDuel')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div></div>`;
+    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>♔ ${escapeHtml(wName)} vs ♚ ${escapeHtml(bName)}</p><div class="gameover-actions"><button type="button" class="primary-button" data-action="arena-start">${t('arena.newDuel')}</button><button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div></div>`;
   }
   let result = '';
   if (state.clock.timeoutWinner) result = state.clock.timeoutWinner === 'w' ? t('gameover.whiteWins') : t('gameover.blackWins');
   else if (state.chess.isDraw() || state.chess.isStalemate()) result = t('gameover.draw');
   else result = state.chess.turn() === 'w' ? t('gameover.blackWins') : t('gameover.whiteWins');
   const s = scores[state.profile.id] || { w: 0, l: 0, d: 0 };
-  return `<div class="gameover-overlay"><div class="gameover-card"><h3>${result}</h3><p>${escapeHtml(state.profile.name)}</p><div class="scoreboard"><span>${t('scoreboard.w')}: ${s.w}</span><span>${t('scoreboard.l')}: ${s.l}</span><span>${t('scoreboard.d')}: ${s.d}</span></div><div class="gameover-actions"><button type="button" class="primary-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button></div></div></div>`;
+  return `<div class="gameover-overlay"><div class="gameover-card"><h3>${result}</h3><p>${escapeHtml(state.profile.name)}</p><div class="scoreboard"><span>${t('scoreboard.w')}: ${s.w}</span><span>${t('scoreboard.l')}: ${s.l}</span><span>${t('scoreboard.d')}: ${s.d}</span></div><div class="gameover-actions"><button type="button" class="primary-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button></div></div></div>`;
 }
 
 export function renderSavedGames(savedGames = []) {

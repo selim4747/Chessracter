@@ -74,7 +74,12 @@ test('createBackNavController guards PWA history popstate and Capacitor hardware
     windowObj: mockWindow,
     capacitorApp: null
   });
-  const capNav = createBackNavController({ getState: () => state, onDismiss: (layer) => dismissedLog.push(layer), windowObj: null, capacitorApp: mockCapApp });
+  const capNav = createBackNavController({
+    getState: () => state,
+    onDismiss: (layer) => dismissedLog.push(layer),
+    windowObj: null,
+    capacitorApp: mockCapApp
+  });
 
   // Opening drawer pushes a guard history state
   state.drawerOpen = true;

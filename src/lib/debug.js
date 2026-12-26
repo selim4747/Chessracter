@@ -1,12 +1,16 @@
 const DEBUG_STORAGE_KEY = 'chessracter:debug-log';
+const DEBUG_UNLOCK_KEY = 'chessracter:debug-unlocked';
 const MAX_LOGS = 120;
 
 let entries = [];
 let panelOpen = false;
+let unlocked = false;
 let rootEl = null;
+let panelEl = null;
 let listEl = null;
 let badgeEl = null;
 let errorCount = 0;
+let tapTimestamps = [];
 
 function nowStamp() {
   const d = new Date();
@@ -24,6 +28,11 @@ function loadPersisted() {
   } catch {
     entries = [];
   }
+  try {
+    unlocked = localStorage.getItem(DEBUG_UNLOCK_KEY) === '1';
+  } catch {
+    unlocked = false;
+  }
 }
 
 function persist() {
@@ -31,6 +40,16 @@ function persist() {
     localStorage.setItem(DEBUG_STORAGE_KEY, JSON.stringify(entries.slice(-MAX_LOGS)));
   } catch {
     /* quota or private mode */
+  }
+}
+
+function persistUnlock(next) {
+  unlocked = Boolean(next);
+  try {
+    if (unlocked) localStorage.setItem(DEBUG_UNLOCK_KEY, '1');
+    else localStorage.removeItem(DEBUG_UNLOCK_KEY);
+  } catch {
+    /* ignore */
   }
 }
 
@@ -45,6 +64,15 @@ function formatData(data) {
     return JSON.stringify(data);
   } catch {
     return String(data);
+  }
+}
+
+function syncVisibility() {
+  if (!rootEl) return;
+  rootEl.style.display = unlocked ? 'block' : 'none';
+  if (!unlocked && panelEl) {
+    panelOpen = false;
+    panelEl.style.display = 'none';
   }
 }
 
@@ -87,11 +115,41 @@ export function clearDebugLogs() {
   renderList();
 }
 
+export function isDebugVisible() {
+  return unlocked;
+}
+
+export function setDebugVisible(show, { openPanel = false } = {}) {
+  persistUnlock(show);
+  syncVisibility();
+  if (unlocked && openPanel && panelEl) {
+    panelOpen = true;
+    panelEl.style.display = 'flex';
+  }
+  renderList();
+  return unlocked;
+}
+
+export function registerSecretTap({ now = Date.now(), threshold = 5, windowMs = 3000 } = {}) {
+  tapTimestamps = tapTimestamps.filter((ts) => now - ts <= windowMs);
+  tapTimestamps.push(now);
+  if (tapTimestamps.length >= threshold) {
+    tapTimestamps = [];
+    const next = setDebugVisible(!unlocked, { openPanel: !unlocked });
+    debugLog('DEBUG', next ? 'Gizli konsol açıldı' : 'Gizli konsol gizlendi');
+    return { toggled: true, unlocked: next, remaining: 0 };
+  }
+  return { toggled: false, unlocked, remaining: threshold - tapTimestamps.length };
+}
+
+export function resetSecretTapTracker() {
+  tapTimestamps = [];
+}
+
 export function initDebugConsole({ getState } = {}) {
   if (typeof document === 'undefined' || rootEl) return;
   loadPersisted();
 
-  // Capture uncaught JS errors and unhandled promise rejections
   window.addEventListener('error', (ev) => {
     debugLog('JS_ERR', ev.message || 'Unknown error', {
       file: ev.filename ? ev.filename.split('/').pop() : '',
@@ -105,21 +163,20 @@ export function initDebugConsole({ getState } = {}) {
     debugLog('PROMISE_ERR', reason?.message || String(reason || 'Unhandled rejection'), null, 'error');
   });
 
-  // Mount floating debug widget outside #app
   rootEl = document.createElement('div');
   rootEl.id = 'chessracter-debug-root';
-  rootEl.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:9999;font-family:monospace;';
+  rootEl.style.cssText = 'display:none;position:fixed;left:10px;bottom:10px;z-index:9999;font-family:monospace;';
 
   badgeEl = document.createElement('button');
   badgeEl.type = 'button';
   badgeEl.textContent = '🐛 DBG';
   badgeEl.style.cssText = 'padding:6px 10px;border-radius:999px;border:1px solid #f4b860;background:rgba(12,17,22,0.92);color:#eef5f6;font:700 11px monospace;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.5);';
 
-  const panel = document.createElement('div');
-  panel.style.cssText = 'display:none;position:fixed;left:8px;right:8px;bottom:48px;max-height:52vh;background:#0c1217;border:1px solid #3c4d59;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.75);flex-direction:column;overflow:hidden;z-index:9999;';
+  panelEl = document.createElement('div');
+  panelEl.style.cssText = 'display:none;position:fixed;left:8px;right:8px;bottom:48px;max-height:52vh;background:#0c1217;border:1px solid #3c4d59;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.75);flex-direction:column;overflow:hidden;z-index:9999;';
 
   const header = document.createElement('div');
-  header.style.cssText = 'display:flex;align-items:center;gap:6px;padding:7px 9px;background:#141e26;border-bottom:1px solid #2b3a44;';
+  header.style.cssText = 'display:flex;align-items:center;gap:6px;padding:7px 9px;background:#141e26;border-bottom:1px solid #2b3a44;flex-wrap:wrap;';
   header.innerHTML = '<b style="color:#f4b860;font-size:11px;margin-right:auto;">CHESSRACTER DEBUG</b>';
 
   const mkBtn = (label, onClick) => {
@@ -141,9 +198,8 @@ export function initDebugConsole({ getState } = {}) {
       botThink: s.botThinking,
       arena: s.arena?.open,
       puzzle: Boolean(s.puzzle),
-      viewPly: s.viewPly,
-      more: s.showMoreActions,
-      drawer: s.drawerOpen
+      pieceSet: s.pieceSet,
+      viewPly: s.viewPly
     }, 'warn');
   }));
 
@@ -161,26 +217,28 @@ export function initDebugConsole({ getState } = {}) {
   }));
 
   header.appendChild(mkBtn('Temizle', () => clearDebugLogs()));
+  header.appendChild(mkBtn('Gizle', () => setDebugVisible(false)));
   header.appendChild(mkBtn('×', () => {
     panelOpen = false;
-    panel.style.display = 'none';
+    panelEl.style.display = 'none';
   }));
 
   listEl = document.createElement('div');
   listEl.style.cssText = 'overflow-y:auto;flex:1;max-height:42vh;-webkit-overflow-scrolling:touch;';
 
-  panel.appendChild(header);
-  panel.appendChild(listEl);
+  panelEl.appendChild(header);
+  panelEl.appendChild(listEl);
 
   badgeEl.addEventListener('click', () => {
     panelOpen = !panelOpen;
-    panel.style.display = panelOpen ? 'flex' : 'none';
+    panelEl.style.display = panelOpen ? 'flex' : 'none';
     renderList();
   });
 
   rootEl.appendChild(badgeEl);
-  rootEl.appendChild(panel);
+  rootEl.appendChild(panelEl);
   document.body.appendChild(rootEl);
 
-  debugLog('BOOT', 'Debug konsolu hazır', { ua: navigator.userAgent?.slice(0, 48) });
+  syncVisibility();
+  debugLog('BOOT', 'Sessiz debug izleyici aktif', { unlocked });
 }

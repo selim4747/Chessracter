@@ -153,7 +153,7 @@ export function renderAnalysis(state, { reviewKey = '' } = {}) {
   const progressBar = review?.busy
     ? `<div class="review-progress"><div class="review-progress-meta"><span>${t('analysis.running', { done: review.progress, total: review.total })}</span><span class="mono tiny">${Math.round((review.progress / Math.max(1, review.total)) * 100)}%</span></div><div class="stat-bar"><span style="width:${Math.round((review.progress / Math.max(1, review.total)) * 100)}%"></span></div></div>`
     : (!review && state.moves.length ? `<div class="review-hint">${t('analysis.quickHint')}</div>` : '');
-  return `<section class="inspector-card analysis-inspector"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div><div class="dna-actions">${actionBtn}</div></div>
+  return `<section class="inspector-card analysis-inspector"><div class="card-heading"><div><span class="eyebrow">${t('analysis.eyebrow')}</span><h2>${t('analysis.title')}</h2></div><div class="dna-actions">${state.moves.length ? `<button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button>` : ''}${actionBtn}</div></div>
     ${progressBar}
     ${review ? renderReviewSummary(review, state) : ''}
     <div class="move-list analysis-list">${rows.length ? rows.map((r) => {
