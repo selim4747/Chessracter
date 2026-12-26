@@ -346,6 +346,11 @@ function addTrait(personality) {
 }
 
 function activatePack(pack, { reset = true, keepGame = false } = {}) {
+  if (state.arena?.open) {
+    stopArenaLoop();
+    state.arena.open = false;
+  }
+  state.botThinking = false;
   state.activePack = pack;
   state.profile = pack.profile;
   state.selectedId = pack.profile.id;
@@ -817,6 +822,7 @@ async function runFullStockfishReview() {
 
 function resetGame({ speak = true } = {}) {
   stopArenaLoop();
+  state.arena.open = false;
   state.gameEpoch += 1;
   state.reviewToken += 1;
   state.gameReview = null;
@@ -858,12 +864,69 @@ function resetGame({ speak = true } = {}) {
   else refreshLiveEval();
 }
 
+function canUndo() {
+  if (state.puzzle) {
+    return state.puzzle.status !== 'active' || state.puzzle.attempts > 0 || Boolean(state.puzzle.lastTrySan);
+  }
+  if (state.arena?.open) {
+    return state.moves.length > 0;
+  }
+  if (!state.moves.length) return false;
+  if (state.playerSide === 'b' && state.moves.length === 1 && state.chess.turn() === 'b') return false;
+  return true;
+}
+
 function undoMove() {
-  if (state.botThinking) return;
+  // Puzzle mode: reset the current puzzle attempt cleanly without touching the live game.
+  if (state.puzzle) {
+    state.puzzleChess = new Chess(state.puzzle.fen);
+    state.puzzle.status = 'active';
+    state.puzzle.lastTrySan = '';
+    state.puzzle.hintShown = false;
+    state.selectedSquare = null;
+    state.pendingPromotion = null;
+    state.hint = null;
+    render();
+    return;
+  }
+
+  // Arena mode: pause the duel and step back 1 ply.
+  if (state.arena?.open) {
+    stopArenaLoop();
+    const history = state.chess.history({ verbose: true });
+    if (!history.length) return;
+    state.chess.undo();
+    state.selectedSquare = null;
+    state.pendingPromotion = null;
+    state.viewPly = null;
+    state.hint = null;
+    state.moves = state.chess.history({ verbose: true });
+    state.lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
+    state.analysis = analyzePosition(state.chess);
+    state.opening = currentOpening();
+    state.gameEpoch += 1;
+    state.reviewToken += 1;
+    state.gameReview = null;
+    state.pendingSlide = null;
+    stopSpeaking();
+    cancelLowPriorityAnalysis();
+    render();
+    return;
+  }
+
+  // Normal mode: break any pending botThinking lock immediately so Undo always responds.
+  const wasThinking = state.botThinking;
+  state.botThinking = false;
   const history = state.chess.history({ verbose: true });
-  if (!history.length) return;
-  if (state.playerSide === 'b' && history.length === 1) return;
-  if (history.length >= 2 && history[history.length - 1].color === botSide()) {
+  if (!history.length) {
+    if (wasThinking) render();
+    return;
+  }
+  if (state.playerSide === 'b' && history.length === 1 && !wasThinking) return;
+  if (wasThinking) {
+    // Player just moved and bot hasn't replied yet -> undo the player's 1 ply.
+    state.chess.undo();
+  } else if (history.length >= 2 && history[history.length - 1].color === botSide()) {
     state.chess.undo();
     state.chess.undo();
   } else {
@@ -893,7 +956,14 @@ function undoMove() {
 }
 
 function showHint() {
-  if (state.botThinking || state.chess.isGameOver()) return;
+  if (state.puzzle) {
+    if (state.puzzle.status === 'active') {
+      state.puzzle.hintShown = true;
+      render();
+    }
+    return;
+  }
+  if (state.arena?.open || state.botThinking || state.chess.isGameOver()) return;
   const fen = state.chess.fen();
   const cached = state.analysis?.engine === 'stockfish.js-wasm' && state.analysis.fen === fen
     ? state.analysis.candidates?.[0]
@@ -979,6 +1049,9 @@ function saveCurrentGame() {
 function loadGame(id) {
   const entry = state.savedGames.find((g) => g.id === id);
   if (!entry) return;
+  stopArenaLoop();
+  state.arena.open = false;
+  state.botThinking = false;
   state.gameEpoch += 1;
   state.reviewToken += 1;
   state.gameReview = null;
@@ -1035,6 +1108,9 @@ function startFromCustomPosition(rawText, sideChoice = 'auto') {
     render();
     return;
   }
+  stopArenaLoop();
+  state.arena.open = false;
+  state.botThinking = false;
   state.gameEpoch += 1;
   state.reviewToken += 1;
   state.gameReview = null;
@@ -1268,6 +1344,7 @@ function pushArenaDialogue(side, trigger, extra = {}, force = false) {
 
 function openArenaMode() {
   stopArenaLoop();
+  state.botThinking = false;
   stopClock();
   stopSpeaking();
   cancelLowPriorityAnalysis();
@@ -1307,6 +1384,7 @@ function exitArenaMode() {
 function startArenaDuel() {
   if (!state.arena.open) state.arena.open = true;
   stopArenaLoop();
+  state.botThinking = false;
   stopClock();
   stopSpeaking();
   cancelLowPriorityAnalysis();
@@ -1709,14 +1787,20 @@ function scheduleBotMove() {
   const engineOpts = { ...difficultyEngineOptions(difficulty), priority: 'high' };
   analyzeWithStockfish(state.chess, engineOpts)
     .then((analysis) => {
-      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) {
+        if (epoch === state.gameEpoch) state.botThinking = false;
+        return;
+      }
       refineCoachWithStockfish(analysis, fen);
       const candidate = chooseBotMoveFromCandidates(state.chess, profile, analysis.candidates, { difficulty });
       const wait = Math.max(0, 260 - (Date.now() - startedAt));
       window.setTimeout(() => applyCandidate(candidate), wait);
     })
     .catch(() => {
-      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) return;
+      if (epoch !== state.gameEpoch || state.chess.fen() !== fen) {
+        if (epoch === state.gameEpoch) state.botThinking = false;
+        return;
+      }
       const candidate = chooseBotMove(state.chess, profile);
       const wait = Math.max(0, 260 - (Date.now() - startedAt));
       window.setTimeout(() => applyCandidate(candidate), wait);
@@ -1854,7 +1938,7 @@ function renderMain() {
       ? renderDialogueStudio(state)
       : renderAnalysis(state, { reviewKey: movesReviewKey() });
 
-  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}${renderSidebar({ state, savedCharacters, scores, cloudEnabled: cloud.config.enabled, appVersion: APP_VERSION, storageUsage })}<main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column">${inArena ? renderArenaPanel(state, allProfiles) : ''}<div class="match-heading"><div><div class="eyebrow">${inArena ? t('arena.eyebrow') : t('topbar.liveMatch')} / ${openLabel}</div><h2>${inArena ? `<span class="side-chip">♔</span>${escapeHtml(state.arena.whitePack?.profile?.name || t('arena.white'))} <span>vs</span> <span class="side-chip">♚</span>${escapeHtml(state.arena.blackPack?.profile?.name || t('arena.black'))}` : `<span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}`}</h2><p>${escapeHtml(inArena ? t('arena.chatFooter') : localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble(state)}</div><div class="board-frame"><div class="board-shell ${viewing ? 'viewing-history' : ''} ${state.puzzle ? 'puzzle-mode' : ''}">${renderPlayerStrip(state.flipped ? 'w' : 'b', captured, { state, displayChess })}<div class="board-stage">${renderEvalBar({ evalCp, evalMate, flipped: state.flipped })}<div class="chess-board">${buildBoardMarkup()}</div></div>${renderPlayerStrip(state.flipped ? 'b' : 'w', captured, { state, displayChess })}</div>${state.puzzle ? renderPuzzleBanner(state.puzzle) : (viewing ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : '')}<div class="board-caption"><span><i class="turn-dot"></i>${inArena ? (state.arena.thinking ? t('turn.thinking', { name: escapeHtml((state.chess.turn() === 'w' ? state.arena.whitePack : state.arena.blackPack)?.profile?.name || '') }) : (state.arena.running ? t('arena.eyebrow') : t('arena.paused'))) : (state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot'))}</span>${renderBoardThemePicker(state.boardTheme)}<span class="mono tiny board-fen">FEN ${escapeHtml(displayChess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker(state)}${renderGameOver(state, scores)}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-fen-loader"><span>⌖</span> ${t('action.playFrom')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button extra-action" data-action="toggle-haptics" aria-pressed="${state.hapticsEnabled}"><span>📳</span> ${state.hapticsEnabled ? t('haptics.on') : t('haptics.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
+  return `<div class="workspace">${state.drawerOpen ? '<div class="drawer-backdrop" data-action="close-drawer" aria-hidden="true"></div>' : ''}${renderSidebar({ state, savedCharacters, scores, cloudEnabled: cloud.config.enabled, appVersion: APP_VERSION, storageUsage })}<main class="main-area"><header class="topbar"><div class="topbar-left"><button type="button" class="drawer-toggle" data-action="toggle-drawer" aria-expanded="${state.drawerOpen}" aria-controls="sidebar-drawer"><span>☰</span> ${t('drawer.open')}</button><div class="breadcrumb"><span>${t('topbar.workspace')}</span><b>/</b><strong>${t('topbar.liveMatch')}</strong></div></div><div class="top-actions"><span class="engine-status"><i></i> ${escapeHtml(engineStatusLabel())}</span><button type="button" class="ghost-button" data-action="reset">${t('action.newGame')}</button><button type="button" class="primary-button" data-action="export-profile">${t('action.exportCharacter')}</button></div></header><div class="content-grid"><section class="board-column">${inArena ? renderArenaPanel(state, allProfiles) : ''}<div class="match-heading"><div><div class="eyebrow">${inArena ? t('arena.eyebrow') : t('topbar.liveMatch')} / ${openLabel}</div><h2>${inArena ? `<span class="side-chip">♔</span>${escapeHtml(state.arena.whitePack?.profile?.name || t('arena.white'))} <span>vs</span> <span class="side-chip">♚</span>${escapeHtml(state.arena.blackPack?.profile?.name || t('arena.black'))}` : `<span class="side-chip">${botSide() === 'w' ? '♔' : '♚'}</span>${escapeHtml(profile.name)} <span>vs</span> <span class="side-chip">${state.playerSide === 'w' ? '♔' : '♚'}</span>${t('match.you')}`}</h2><p>${escapeHtml(inArena ? t('arena.chatFooter') : localizedField(profile, 'tagline'))}</p></div><div class="match-score"><span class="mono tiny">${t('match.eval')}</span><strong>${evalLabel}</strong><span class="eval-label">${escapeHtml(evalSource)}</span></div></div><div class="board-bubble-slot">${renderBoardBubble(state)}</div><div class="board-frame"><div class="board-shell ${viewing ? 'viewing-history' : ''} ${state.puzzle ? 'puzzle-mode' : ''}">${renderPlayerStrip(state.flipped ? 'w' : 'b', captured, { state, displayChess })}<div class="board-stage">${renderEvalBar({ evalCp, evalMate, flipped: state.flipped })}<div class="chess-board">${buildBoardMarkup()}</div></div>${renderPlayerStrip(state.flipped ? 'b' : 'w', captured, { state, displayChess })}</div>${state.puzzle ? renderPuzzleBanner(state.puzzle) : (viewing ? `<div class="replay-banner"><span>${t('replay.banner', { ply: state.viewPly, total: state.moves.length })}</span><button type="button" class="ghost-button" data-replay="live">${t('replay.returnLive')}</button></div>` : '')}<div class="board-caption"><span><i class="turn-dot"></i>${inArena ? (state.arena.thinking ? t('turn.thinking', { name: escapeHtml((state.chess.turn() === 'w' ? state.arena.whitePack : state.arena.blackPack)?.profile?.name || '') }) : (state.arena.running ? t('arena.eyebrow') : t('arena.paused'))) : (state.botThinking ? t('turn.thinking', { name: escapeHtml(state.profile.name) }) : state.chess.turn() === state.playerSide ? t('turn.you') : t('turn.bot'))}</span>${renderBoardThemePicker(state.boardTheme)}<span class="mono tiny board-fen">FEN ${escapeHtml(displayChess.fen().slice(0, 23))}…</span></div>${renderPromotionPicker(state)}${renderGameOver(state, scores)}</div><div class="board-actions ${state.showMoreActions ? 'more-open' : ''}"><button type="button" class="action-button" data-action="undo" ${canUndo() ? '' : 'disabled'} title="${t('shortcut.undo')}" aria-keyshortcuts="U"><span>↶</span> ${t('action.undo')}</button><button type="button" class="action-button" data-action="hint" title="${t('shortcut.hint')}" aria-keyshortcuts="H"><span>?</span> ${t('action.hint')}</button><button type="button" class="action-button" data-action="flip-board" aria-pressed="${state.flipped}" title="${t('shortcut.flip')}" aria-keyshortcuts="F"><span>⇅</span> ${t('action.flipBoard')}</button><button type="button" class="action-button" data-action="analyze" ${state.analysisBusy ? 'disabled' : ''}><span>◌</span> ${t('action.analyze')}</button><button type="button" class="action-button extra-action" data-action="save-game"><span>💾</span> ${t('action.saveGame')}</button><button type="button" class="action-button extra-action" data-action="toggle-fen-loader"><span>⌖</span> ${t('action.playFrom')}</button><button type="button" class="action-button extra-action" data-action="toggle-saved"><span>☰</span> ${t('action.savedGames')}</button><button type="button" class="action-button extra-action" data-action="export-pgn"><span>↓</span> ${t('action.exportPgn')}</button><button type="button" class="action-button extra-action" data-action="simulate" data-trigger="blunder_opponent"><span>◈</span> ${t('action.simulate')}</button><button type="button" class="action-button extra-action" data-action="toggle-sound" aria-pressed="${state.soundEnabled}" title="${t('shortcut.sound')}" aria-keyshortcuts="M"><span>${state.soundEnabled ? '♪' : '×'}</span> ${state.soundEnabled ? t('sound.on') : t('sound.off')}</button><button type="button" class="action-button extra-action" data-action="toggle-haptics" aria-pressed="${state.hapticsEnabled}"><span>📳</span> ${state.hapticsEnabled ? t('haptics.on') : t('haptics.off')}</button><button type="button" class="action-button more-toggle" data-action="toggle-more" aria-expanded="${state.showMoreActions}"><span>⋯</span> ${state.showMoreActions ? t('action.less') : t('action.more')}</button><button type="button" class="action-button subtle" data-action="reset" title="${t('shortcut.newGame')}" aria-keyshortcuts="N"><span>↺</span> ${t('action.reset')}</button></div>
 ${renderClock(state)}
 ${renderFenLoader(state)}
 ${state.showSavedGames ? renderSavedGames(state.savedGames) : ''}
@@ -2171,10 +2255,15 @@ app.addEventListener('click', (event) => {
   if (square) return tryMove(square);
   const character = event.target.closest('[data-character]')?.dataset.character;
   if (character && character !== state.selectedId) {
+    const wasArena = Boolean(state.arena?.open);
+    if (wasArena) {
+      stopArenaLoop();
+      state.arena.open = false;
+    }
     state.selectedId = character;
     state.previewDialogue = null;
     state.drawerOpen = false;
-    const keepGame = state.moves.length > 0 && !state.chess.isGameOver() && !state.clock.timeoutWinner;
+    const keepGame = !wasArena && state.moves.length > 0 && !state.chess.isGameOver() && !state.clock.timeoutWinner;
     hydrateCharacter(character, { keepGame });
     return;
   }
