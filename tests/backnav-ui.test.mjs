@@ -72,8 +72,9 @@ test('createBackNavController guards PWA history popstate and Capacitor hardware
     getState: () => state,
     onDismiss: (layer) => dismissedLog.push(layer),
     windowObj: mockWindow,
-    capacitorApp: mockCapApp
+    capacitorApp: null
   });
+  const capNav = createBackNavController({ getState: () => state, onDismiss: (layer) => dismissedLog.push(layer), windowObj: null, capacitorApp: mockCapApp });
 
   // Opening drawer pushes a guard history state
   state.drawerOpen = true;
@@ -98,6 +99,7 @@ test('createBackNavController guards PWA history popstate and Capacitor hardware
   assert.equal(minimized, true);
 
   nav.destroy();
+  capNav.destroy();
 });
 
 test('src/ui helpers and modular renderers output clean, XSS-safe markup', () => {
