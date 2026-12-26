@@ -31,7 +31,7 @@ import { renderAnalysis, renderDNA, renderDialogueStudio } from './ui/inspector.
 import './styles.css';
 
 const app = document.querySelector('#app');
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 if ('serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -180,6 +180,7 @@ const state = {
   boardTheme: BOARD_THEMES.includes(readPref(BOARD_THEME_KEY, 'carbon')) ? readPref(BOARD_THEME_KEY, 'carbon') : 'carbon',
   showMoreActions: false,
   updateReady: false,
+  toast: null,
   bubble: null
 };
 state.repoStatus = t('status.defaultLocal');
@@ -206,6 +207,23 @@ function speakLine(text, mood = state.gameMood) {
   if (!state.ttsEnabled) return;
   speakDialogue(text, { lang: lang(), profile: state.profile, mood });
 }
+let toastTimer = null;
+
+function showToast(message, { duration = 2600 } = {}) {
+  const text = String(message || '').trim();
+  if (!text) return;
+  state.toast = text;
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastTimer = null;
+    if (state.toast === text) {
+      state.toast = null;
+      const el = app.querySelector('.app-toast');
+      if (el) el.remove();
+    }
+  }, duration);
+}
+
 
 function cloudErrorText(error) {
   const message = String(error?.message || error || '');
@@ -1032,10 +1050,11 @@ function recordCompletedGame() {
 }
 
 function saveCurrentGame() {
-  if (!state.moves.length) { state.repoStatus = t('status.pgnEmpty'); render(); return; }
+  if (!state.moves.length) { state.repoStatus = t('status.pgnEmpty'); showToast(state.repoStatus); render(); return; }
   const entry = makeGameEntry({ source: 'manual' });
   if (state.savedGames.some((game) => game.pgn === entry.pgn)) {
     state.repoStatus = t('status.gameAlreadySaved');
+    showToast(state.repoStatus);
     render();
     return;
   }
@@ -1043,6 +1062,7 @@ function saveCurrentGame() {
   writeSavedGames(state.savedGames);
   pushSavedGameToCloud(entry);
   state.repoStatus = t('status.gameSaved');
+  showToast(state.repoStatus);
   render();
 }
 
@@ -1556,6 +1576,7 @@ function handlePruneGames() {
   state.savedGames = kept;
   writeSavedGames(kept);
   state.repoStatus = t('storage.prunedGames', { count: removed });
+  showToast(state.repoStatus);
   render();
 }
 
@@ -1570,6 +1591,7 @@ function handlePruneCharacters() {
   }
   writeSavedCharacters(kept);
   state.repoStatus = t('storage.prunedChars', { count: removed });
+  showToast(state.repoStatus);
   render();
 }
 
@@ -1942,7 +1964,7 @@ function renderMain() {
 ${renderClock(state)}
 ${renderFenLoader(state)}
 ${state.showSavedGames ? renderSavedGames(state.savedGames) : ''}
-${renderMoveList(state)}</section><aside class="right-column">${renderChat(state)}${renderCandidatesCard(state.analysis)}</aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${lowerTabContent}</div></main></div>${renderUpdateToast(state.updateReady)}`;
+${renderMoveList(state)}</section><aside class="right-column">${renderChat(state)}${renderCandidatesCard(state.analysis)}</aside></div><div class="lower-area"><div class="tab-bar"><button type="button" class="tab ${state.tab === 'dna' ? 'active' : ''}" data-tab="dna">${t('tab.dna')} <span>01</span></button><button type="button" class="tab ${state.tab === 'studio' ? 'active' : ''}" data-tab="studio">${t('tab.studio')} <span>02</span></button><button type="button" class="tab ${state.tab === 'analysis' ? 'active' : ''}" data-tab="analysis">${t('tab.analysis')} <span>03</span></button><div class="tab-spacer"></div><span class="lower-note">${escapeHtml(state.pgnSummary || t('lower.note'))}</span></div>${lowerTabContent}</div></main></div>${state.toast ? `<div class="app-toast" role="status" aria-live="polite">${escapeHtml(state.toast)}</div>` : ''}${renderUpdateToast(state.updateReady)}`;
 }
 
 function updateBoardOnly() {
@@ -2298,6 +2320,7 @@ app.addEventListener('click', (event) => {
     state.fenInputDraft = fen;
     navigator.clipboard?.writeText?.(fen).catch(() => {});
     state.repoStatus = t('training.fenCopied');
+    showToast(state.repoStatus);
     render();
     return;
   }
@@ -2454,12 +2477,13 @@ app.addEventListener('click', (event) => {
     return;
   }
   if (action === 'export-pgn') {
-    if (!state.moves.length) { state.repoStatus = t('status.pgnEmpty'); render(); return; }
-    const white = state.playerSide === 'w' ? state.playerName : state.profile.name;
-    const black = state.playerSide === 'w' ? state.profile.name : state.playerName;
-    const pgn = buildGamePgn(state.moves, { white, black });
+    if (!state.moves.length) { state.repoStatus = t('status.pgnEmpty'); showToast(state.repoStatus); render(); return; }
+    const white = state.arena?.open ? (state.arena.whitePack?.profile?.name || t('arena.white')) : (state.playerSide === 'w' ? state.playerName : state.profile.name);
+    const black = state.arena?.open ? (state.arena.blackPack?.profile?.name || t('arena.black')) : (state.playerSide === 'w' ? state.profile.name : state.playerName);
+    const pgn = state.startFen ? state.chess.pgn() : buildGamePgn(state.moves, { white, black });
     downloadText(`${state.profile.id || 'chessracter'}-game.pgn`, `${pgn.trim()}\n`, 'application/x-chess-pgn');
     state.repoStatus = t('status.pgnExported');
+    showToast(state.repoStatus);
     render();
     return;
   }
@@ -2503,6 +2527,7 @@ app.addEventListener('click', (event) => {
     const pack = saved || { profile: state.profile, dialogues: structuredClone(state.activePack.dialogues) };
     downloadJson(`${pack.profile.id || 'chessracter'}.chessracter.json`, createBundle([pack]));
     state.repoStatus = t('status.exportedOne');
+    showToast(state.repoStatus);
     render();
     return;
   }
@@ -2511,12 +2536,14 @@ app.addEventListener('click', (event) => {
     if (!saved.length) { state.repoStatus = t('status.exportNone'); render(); return; }
     downloadJson('chessracter-kayitli-karakterler.json', createBundle(saved));
     state.repoStatus = t('status.exported', { count: saved.length });
+    showToast(state.repoStatus);
     render();
     return;
   }
   if (action === 'export-dialogues') {
     downloadJson(`${state.profile.id || 'chessracter'}-dialogues.json`, { character: state.profile.name, dialogues: state.activePack.dialogues });
     state.repoStatus = t('status.exportedDialogues');
+    showToast(state.repoStatus);
     render();
     return;
   }
