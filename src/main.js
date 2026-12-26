@@ -2401,7 +2401,7 @@ app.addEventListener('click', (event) => {
   if (action === 'toggle-more') { state.showMoreActions = !state.showMoreActions; render(); return; }
   if (action === 'dismiss-bubble') { setBubble(null); render(); return; }
   if (action === 'reload-app') { window.location.reload(); return; }
-  const nextBoardTheme = event.target.closest('[data-board-theme]')?.dataset.boardTheme;
+  const nextBoardTheme = event.target.closest('button[data-board-theme]')?.dataset.boardTheme;
   if (nextBoardTheme && BOARD_THEMES.includes(nextBoardTheme)) {
     state.boardTheme = nextBoardTheme;
     writePref(BOARD_THEME_KEY, nextBoardTheme);
