@@ -1,9 +1,8 @@
-# Chessracter — Ürün Gereksinimleri (v1.9.0)
+# Chessracter — Ürün Gereksinimleri (v2.0.0)
 
-- **v1.4.0–v1.8.0:** Alınan taşlar, ahşap ses, 4 tahta teması, 3 taş seti (Staunton/Pixel/Minimal), SVG taktik oklar, PNG Maç Karnesi, gizli 5-dokunuş debug konsolu, FEN/PGN yükleyici, hata bulmacası, DNA editörü, 1v1 Bot Arenası ve 5 MB kota zırhı.
-- **v1.9.0 (Turnuva & Ustalık Arenası):**
-  - 4'lü Bot Arena Mini Ligi (round-robin fikstür + canlı puan tablosu).
-  - Gauntlet Boss Merdiveni (artan zorluklu seri + kayıtlı şampiyonluk istatistiği).
-  - Kişisel Açılış Drill'i (karakter açılış kitabından SVG ok ipuçlu pratik).
-  - Chess960 (Scharnagl `#000–#959`) modu.
-- **Sıradaki (v2.0.0 — Büyük Sürüm):** İmzalı Release Keystore kurulumu, GitHub Release v2.0.0 + son prodüksiyon cilası.
+- **v1.0.0 – v1.9.0:** Hibrit Stockfish WASM + DNA motoru, 4 tahta teması, 3 taş seti, SVG oklar, PNG Maç Karnesi, gizli debug konsolu, FEN/PGN yükleyici, hata bulmacası, DNA editörü, 1v1 & 4'lü Bot Arenası, Boss Merdiveni, Kişisel Açılış Drill'i ve Chess960.
+- **v2.0.0 (7 Bot + 8'li Turnuva + Selim125 106 Maç Evrimi):**
+  - 7 benzersiz yerleşik bot (3 yenilenmiş + 4 yeni: Nova Blitz, Kael Gambit, Aria Kronos, Final Boss Orion 0x9).
+  - Selim125: 106 maçlık PGN evrimi (160 konum) + 137 çift dilli diyalog.
+  - 8 Kişilik **Chessracter Cup** eleme turnuvası (Sen + 7 Bot).
+  - 7 aşamalı Gauntlet Boss Merdiveni ve imzalı Android Release APK / GitHub Release v2.0.0 hazırlığı.

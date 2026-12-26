@@ -21,12 +21,17 @@ export function buildGauntletStages(allProfiles = []) {
   };
 
   pushStage('milo', 'easy', 'friendly', '01');
-  pushStage('vera', 'medium', 'trash', '02');
-  pushStage('selim', 'hard', 'trash', '03');
+  pushStage('nova', 'easy', 'friendly', '02');
+  pushStage('kael', 'medium', 'trash', '03');
+  pushStage('vera', 'medium', 'trash', '04');
+  pushStage('aria', 'medium', 'friendly', '05');
+  pushStage('selim', 'hard', 'trash', '06');
+  pushStage('orion', 'hard', 'trash', '07');
 
-  const customBoss = profiles.find((p) => !['milo', 'vera', 'selim'].includes(p.id));
+  const bundledIds = ['milo', 'nova', 'kael', 'vera', 'aria', 'selim', 'orion'];
+  const customBoss = profiles.find((p) => !bundledIds.includes(p.id));
   if (customBoss) {
-    pushStage(customBoss.id, 'hard', 'trash', '04');
+    pushStage(customBoss.id, 'hard', 'trash', '08');
   }
 
   if (!stages.length && profiles.length) {

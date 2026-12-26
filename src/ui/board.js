@@ -4,6 +4,7 @@ import { t } from '../lib/i18n.js';
 import { ARENA_SPEEDS, computeLeagueStandings } from '../lib/arena.js';
 import { currentDrillLine } from '../lib/drill.js';
 import { currentGauntletStage } from '../lib/gauntlet.js';
+import { getOpponentForMatch, getUserMatchInCurrentRound, HUMAN_PLAYER_ID } from '../lib/tournament.js';
 import { PIECE_SETS, pieceSvg } from '../lib/pieces.js';
 import {
   BOARD_THEMES,
@@ -152,6 +153,29 @@ export function renderGameOver(state, scores = {}) {
         ? `<button type="button" class="primary-button" data-action="league-start">${t('league.start')}</button>`
         : `<button type="button" class="primary-button" data-action="arena-start">${t('arena.newDuel')}</button>`;
     return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>♔ ${escapeHtml(wName)} vs ♚ ${escapeHtml(bName)}</p><div class="gameover-actions">${primaryBtn}<button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="save-game">${t('action.saveGame')}</button><button type="button" class="ghost-button" data-action="arena-exit">${t('arena.exit')}</button></div></div></div>`;
+  }
+  if (state.cup?.active) {
+    const cup = state.cup;
+    const champName = cup.championId ? (cup.byId[cup.championId]?.name || '') : '';
+    const isChamp = cup.status === 'champion';
+    const isDrawRematch = cup.status === 'draw_rematch';
+    const isElim = cup.status === 'eliminated';
+    const title = isChamp
+      ? t('cup.champion', { name: champName, titles: state.cupStats?.titles || 1 })
+      : isDrawRematch
+        ? t('cup.rematch')
+        : isElim
+          ? t('cup.eliminated', { winner: state.profile.name })
+          : t('cup.vsLabel', {
+            name: getOpponentForMatch(cup, getUserMatchInCurrentRound(cup))?.name || state.profile.name,
+            round: t(`cup.round${cup.roundIndex}`)
+          });
+    const primaryBtn = isChamp || isElim
+      ? `<button type="button" class="primary-button" data-action="cup-restart">🏆 ${t('cup.newCup')}</button>`
+      : isDrawRematch
+        ? `<button type="button" class="primary-button" data-action="cup-rematch">${t('cup.rematch')}</button>`
+        : `<button type="button" class="primary-button" data-action="cup-next">${t('cup.playNext')}</button>`;
+    return `<div class="gameover-overlay"><div class="gameover-card"><h3>${escapeHtml(title)}</h3><p>${escapeHtml(state.profile.name)}</p><div class="gameover-actions">${primaryBtn}<button type="button" class="ghost-button" data-action="share-scorecard">🎴 ${t('scorecard.share')}</button><button type="button" class="ghost-button" data-action="cup-exit">${t('cup.exit')}</button></div></div></div>`;
   }
   if (state.gauntlet?.active) {
     const g = state.gauntlet;
@@ -342,5 +366,55 @@ export function renderDrillBanner(state) {
       </div>
     </div>
     <div class="drill-controls"><div class="drill-side-switch" role="group">${sideBtns}</div><button type="button" class="ghost-button" data-action="drill-next">${t('drill.nextLine')}</button></div>
+  </section>`;
+}
+
+export function renderCupPanel(state) {
+  const cup = state.cup;
+  if (!cup?.active) return '';
+
+  const roundLabels = [t('cup.round0'), t('cup.round1'), t('cup.round2')];
+  const nameOf = (id) => (id ? (cup.byId[id]?.name || id) : '—');
+  const isHuman = (id) => id === HUMAN_PLAYER_ID;
+
+  const renderMatchBox = (m) => {
+    const aCls = m.winnerId ? (m.winnerId === m.aId ? 'win' : 'lose') : '';
+    const bCls = m.winnerId ? (m.winnerId === m.bId ? 'win' : 'lose') : '';
+    const activeCls = cup.activeMatchId === m.id ? 'active' : '';
+    return `<div class="cup-match ${activeCls}">
+      <div class="cup-row ${aCls} ${isHuman(m.aId) ? 'human' : ''}"><span>${isHuman(m.aId) ? '★ ' : ''}${escapeHtml(nameOf(m.aId))}</span>${m.winnerId === m.aId ? '<b>✓</b>' : ''}</div>
+      <div class="cup-row ${bCls} ${isHuman(m.bId) ? 'human' : ''}"><span>${isHuman(m.bId) ? '★ ' : ''}${escapeHtml(nameOf(m.bId))}</span>${m.winnerId === m.bId ? '<b>✓</b>' : ''}</div>
+    </div>`;
+  };
+
+  const colsHtml = cup.rounds.map((round, idx) => `<div class="cup-col ${idx === cup.roundIndex ? 'current' : ''}"><div class="cup-col-title">${escapeHtml(roundLabels[idx] || '')}</div>${round.map(renderMatchBox).join('')}</div>`).join('');
+
+  const curMatch = getUserMatchInCurrentRound(cup);
+  const nextOpp = curMatch ? getOpponentForMatch(cup, curMatch) : null;
+  const hasPendingBotMatches = (cup.rounds[cup.roundIndex] || []).some((m) => !m.winnerId && m.aId && m.bId && m.aId !== HUMAN_PLAYER_ID && m.bId !== HUMAN_PLAYER_ID);
+
+  let statusLine = nextOpp
+    ? t('cup.vsLabel', { name: nextOpp.name, round: roundLabels[cup.roundIndex] || '' })
+    : roundLabels[cup.roundIndex] || '';
+  if (cup.status === 'champion') {
+    statusLine = t('cup.champion', { name: nameOf(cup.championId), titles: state.cupStats?.titles || 1 });
+  } else if (cup.status === 'eliminated') {
+    statusLine = t('cup.eliminated', { winner: cup.championId ? nameOf(cup.championId) : state.profile.name });
+  } else if (cup.status === 'draw_rematch') {
+    statusLine = t('cup.rematch');
+  }
+
+  return `<section class="mode-banner cup-panel ${cup.status === 'champion' ? 'champion' : ''}">
+    <div class="mode-banner-head">
+      <div><span class="eyebrow">${t('cup.eyebrow')}</span><p>${escapeHtml(statusLine)}</p></div>
+      <div class="cup-actions">
+        ${cup.status === 'round_ready' && curMatch && !curMatch.winnerId && curMatch.aId && curMatch.bId ? `<button type="button" class="primary-button" data-action="cup-next">${t('cup.playNext')}</button>` : ''}
+        ${cup.status === 'draw_rematch' ? `<button type="button" class="primary-button" data-action="cup-rematch">${t('cup.rematch')}</button>` : ''}
+        ${hasPendingBotMatches ? `<button type="button" class="ghost-button" data-action="cup-sim">⚡ ${t('cup.simRest')}</button>` : ''}
+        ${cup.status === 'champion' || cup.status === 'eliminated' ? `<button type="button" class="primary-button" data-action="cup-restart">🏆 ${t('cup.newCup')}</button>` : ''}
+        <button type="button" class="ghost-button" data-action="cup-exit">${t('cup.exit')}</button>
+      </div>
+    </div>
+    <div class="cup-bracket">${colsHtml}</div>
   </section>`;
 }

@@ -16,6 +16,7 @@ export function hasActiveOverlay(state = {}) {
     state.puzzle ||
     state.drill?.active ||
     state.gauntlet?.active ||
+    state.cup?.active ||
     state.arena?.open ||
     viewingHistory
   );
@@ -69,6 +70,10 @@ export function dismissTopOverlay(state) {
   if (state.gauntlet?.active) {
     state.gauntlet = null;
     return 'gauntlet';
+  }
+  if (state.cup?.active) {
+    state.cup = null;
+    return 'cup';
   }
   if (state.arena?.open) {
     state.arena.running = false;

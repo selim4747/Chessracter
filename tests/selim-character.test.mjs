@@ -5,11 +5,11 @@ import { getDefaultCharacter } from '../src/data/characters.js';
 import { chooseBotMoveFromCandidates, findBookMove, playstyleLabel } from '../src/lib/bot.js';
 import { createDialogueManager } from '../src/lib/dialogue.js';
 
-test('evolved Selim125 profile reflects 76-game DNA and keeps signature openings as #1', () => {
+test('evolved Selim125 profile reflects 106-game DNA and keeps signature openings as #1', () => {
   const pack = getDefaultCharacter('selim');
   assert.equal(pack.profile.id, 'selim');
   assert.equal(pack.profile.name, 'Selim125');
-  assert.equal(pack.profile.analyzedGames, 76);
+  assert.equal(pack.profile.analyzedGames, 106);
   assert.equal(playstyleLabel(pack.profile.stats), 'attacker');
 
   const asWhite = new Chess();
@@ -50,7 +50,7 @@ test('Selim125 plays varied authentic openings in weighted mode without losing i
   const blackMoves = new Set();
   const afterE4 = new Chess();
   afterE4.move('e4');
-  for (const r of [0, 0.4, 0.82, 0.96]) {
+  for (const r of [0, 0.4, 0.88, 0.96]) {
     const mv = findBookMove(afterE4, profile, { weighted: true, random: () => r });
     if (mv) blackMoves.add(mv.san);
   }
@@ -67,9 +67,9 @@ test('Selim125 plays varied authentic openings in weighted mode without losing i
   assert.equal(chosen.san, 'Na3');
 });
 
-test('Selim125 personal dialogues cover all triggers in TR/EN and rotate fresh references', () => {
+test('Selim125 personal dialogues cover 120+ TR/EN lines and rotate fresh references', () => {
   const pack = getDefaultCharacter('selim');
-  assert.ok(pack.dialogues.length >= 60, `expected rich dialogue pool, got ${pack.dialogues.length}`);
+  assert.ok(pack.dialogues.length >= 120, `expected 120+ rich dialogue pool, got ${pack.dialogues.length}`);
   for (const item of pack.dialogues) {
     assert.ok(item.text?.trim(), `${item.id} tr`);
     assert.ok(item.textEn?.trim(), `${item.id} en`);
@@ -102,6 +102,14 @@ test('Selim125 personal dialogues cover all triggers in TR/EN and rotate fresh r
     moveHistorySan: ['d4', 'c3', 'Nf3']
   });
   assert.match(plan3.rendered, /Nf3/);
+
+  const blackstone = manager.choose('planned_sequence', {
+    ...base,
+    move_number: 3,
+    sequenceStep: 3,
+    moveHistorySan: ['d4', 'c3', 'e4']
+  });
+  assert.match(blackstone.rendered, /Blackstone/);
 
   const t1 = manager.choose('tactical_hit', { ...base, tone: 'friendly', mood: 'confident', move_number: 6, last_move: 'Nd5' });
   const t2 = manager.choose('tactical_hit', { ...base, tone: 'friendly', mood: 'confident', move_number: 12, last_move: 'Nf6+' });

@@ -68,12 +68,13 @@ test('v1.9.0 Gauntlet Boss Ladder escalates difficulty and crowns champion after
     ...listDefaultCharacters(),
     { id: 'shadow-1', name: 'Gölge Boss', accent: '#b58fd6' }
   ]);
-  assert.equal(stages.length, 4);
+  assert.equal(stages.length, 8);
   assert.equal(stages[0].characterId, 'milo');
   assert.equal(stages[0].difficulty, 'easy');
-  assert.equal(stages[2].characterId, 'selim');
-  assert.equal(stages[2].difficulty, 'hard');
-  assert.equal(stages[3].characterId, 'shadow-1');
+  assert.equal(stages[5].characterId, 'selim');
+  assert.equal(stages[5].difficulty, 'hard');
+  assert.equal(stages[6].characterId, 'orion');
+  assert.equal(stages[7].characterId, 'shadow-1');
 
   let g = createGauntletState(stages.slice(0, 2));
   assert.equal(currentGauntletStage(g).characterId, 'milo');

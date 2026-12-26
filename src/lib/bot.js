@@ -13,6 +13,16 @@ function centerScore(square = 'a1') {
   return Math.max(0, Math.min(1, (3.5 - Math.abs(file - 3.5) + 3.5 - Math.abs(rank - 3.5)) / 7));
 }
 
+function boardPieceCount(chess) {
+  let count = 0;
+  for (const row of chess.board()) {
+    for (const piece of row) {
+      if (piece) count += 1;
+    }
+  }
+  return count;
+}
+
 export function materialBalance(chess) {
   let white = 0;
   let black = 0;
@@ -47,8 +57,6 @@ function maxAttackedValue(chess, victimColor) {
   return best;
 }
 
-// Static evaluation from White's (the player's) point of view, in centipawns.
-// It includes hanging pieces: a piece attacked by the other side counts as a threat.
 export function staticEvalWhite(chess) {
   const material = materialBalance(chess) * 100;
   const whiteThreat = maxAttackedValue(chess, 'b') * 55;
@@ -196,9 +204,6 @@ function matchLegalMove(legal, candidate) {
   return null;
 }
 
-// Hybrid Stockfish + Character DNA move selector.
-// Uses true engine MultiPV evaluations to stay tactically sound, then re-weights close
-// candidates using the character's aggressiveness, trade preference, sharpness and blunder rate.
 export function chooseBotMoveFromCandidates(
   chess,
   profile = {},
@@ -236,6 +241,7 @@ export function chooseBotMoveFromCandidates(
   const trade = clamp01(stats.tradePreference);
   const sharpness = clamp01(stats.tacticalSharpness);
   const blunder = clamp01(stats.blunderRate, 0.05);
+  const inEndgame = boardPieceCount(chess) <= 14;
 
   const settings = difficulty === 'easy'
     ? { blunderChance: Math.min(0.45, blunder * 2.0 + 0.14), styleScale: 1.2, maxDropCp: 260 }
@@ -256,11 +262,20 @@ export function chooseBotMoveFromCandidates(
     if (isCheck) styleBonus += 0.16 + aggression * 0.48;
     if (isCapture) {
       styleBonus += trade >= 0.5 ? (trade - 0.35) * 0.65 : -(0.5 - trade) * 0.35;
+      if (move.captured === 'q' && traits.queenTradeBonus) {
+        styleBonus += Number(traits.queenTradeBonus);
+      }
     }
     if (move.promotion) styleBonus += 0.45;
     if (isCastle) styleBonus += Math.max(-0.12, 0.12 + (1 - aggression) * 0.26 - (Number(traits.antiCastle) || 0));
     if (move.piece === 'n' && traits.knightAffinity) styleBonus += Number(traits.knightAffinity);
     if (traits.flankRaid && ['a', 'b', 'g', 'h'].includes(move.to[0])) styleBonus += Number(traits.flankRaid);
+    if (traits.centerPush && ['d', 'e', 'c', 'f'].includes(move.to[0]) && ['4', '5'].includes(move.to[1])) {
+      styleBonus += Number(traits.centerPush);
+    }
+    if (inEndgame && move.piece === 'k' && traits.pacManKing) {
+      styleBonus += Number(traits.pacManKing) * (0.4 + centerScore(move.to) * 0.8);
+    }
     styleBonus += centerScore(move.to) * aggression * 0.25;
     if (move.flags.includes('e')) styleBonus += 0.2;
     if (book && move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || '')) {
@@ -271,20 +286,17 @@ export function chooseBotMoveFromCandidates(
     return { ...entry, hybridScore: Number(hybridScore.toFixed(2)) };
   }).sort((a, b) => b.cp - a.cp);
 
-  // Forced mate: always play it on hard/medium (unless an easy blunder triggers).
   if (bestCp >= 9000 && difficulty !== 'easy') {
     const mateEntry = scored[0];
     return { ...mateEntry.move, botScore: mateEntry.hybridScore, engineCp: mateEntry.cp, source: 'stockfish+dna' };
   }
 
-  // Human-like blunder roll: pick one of the lower-ranked Stockfish candidates.
   if (scored.length > 1 && random() < settings.blunderChance) {
     const idx = 1 + Math.floor(random() * (scored.length - 1));
     const blunderEntry = scored[Math.min(idx, scored.length - 1)];
     return { ...blunderEntry.move, botScore: blunderEntry.hybridScore, engineCp: blunderEntry.cp, source: 'stockfish+dna' };
   }
 
-  // Keep only tactically viable moves within the difficulty's cp tolerance, then let DNA style win.
   const viable = scored
     .filter((entry) => bestCp - entry.cp <= settings.maxDropCp)
     .sort((a, b) => b.hybridScore - a.hybridScore || b.cp - a.cp);
@@ -304,15 +316,16 @@ export function chooseBotMoveFromCandidates(
   return { ...chosen.move, botScore: chosen.hybridScore, engineCp: chosen.cp, source: 'stockfish+dna' };
 }
 
-// Local synchronous fallback move selector (used when Stockfish WASM is unavailable).
 export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}) {
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
   const stats = profile.stats || {};
+  const traits = profile.styleTraits || {};
   const aggression = clamp01(stats.aggressiveness);
   const trade = clamp01(stats.tradePreference);
   const sharpness = clamp01(stats.tacticalSharpness);
   const blunder = clamp01(stats.blunderRate, 0.05);
+  const inEndgame = boardPieceCount(chess) <= 14;
   const book = findBookMove(chess, profile, { weighted: true, random });
   const scored = legal.map((move) => {
     const capturedValue = move.captured ? PIECE_VALUE[move.captured] || 0 : 0;
@@ -321,7 +334,9 @@ export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}
     let score = capturedValue * (4 + trade * 6);
     if (check) score += 2 + aggression * 3 + sharpness * 2;
     if (move.promotion) score += 12 + sharpness * 4;
-    if (move.san === 'O-O' || move.san === 'O-O-O') score += 1.5 + sharpness;
+    if (move.san === 'O-O' || move.san === 'O-O-O') score += Math.max(0, 1.5 + sharpness - (Number(traits.antiCastle) || 0) * 4);
+    if (move.piece === 'n' && traits.knightAffinity) score += Number(traits.knightAffinity) * 3;
+    if (inEndgame && move.piece === 'k' && traits.pacManKing) score += Number(traits.pacManKing) * (1 + centerScore(move.to) * 2.5);
     score += centerScore(move.to) * (0.2 + aggression * 0.9);
     if (move.flags.includes('e')) score += 1.5;
     if (book && move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || '')) score += 7;
@@ -339,14 +354,12 @@ export function chooseBotMove(chess, profile = {}, { random = Math.random } = {}
     const index = 1 + Math.floor(random() * (pool - 1));
     return scored[Math.min(index, scored.length - 1)];
   }
-  // PGN book moves from the character profile are followed most of the time.
   const bookMove = book && scored.find((move) => move.from === book.from && move.to === book.to && (move.promotion || '') === (book.promotion || ''));
   if (bookMove && random() < 0.85) return bookMove;
   const topN = Math.min(scored.length, 1 + Math.round(aggression * 2));
   return scored[Math.min(topN - 1, Math.floor(random() * topN))];
 }
 
-// Game mood: the character reacts to the real position, not only to its fixed lines.
 export function computeGameMood({ chess, profile = {}, lastGrade = null, botColor = 'b' } = {}) {
   const stats = profile.stats || {};
   const aggressive = clamp01(stats.aggressiveness) >= 0.6;

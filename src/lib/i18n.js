@@ -466,7 +466,20 @@ const DICT = {
     'chess960.open': 'Chess960',
     'chess960.badge': 'CHESS960 #{id}',
     'chess960.new': 'Yeni 960',
-    'chess960.started': 'Chess960 #{id} dizilimi başlatıldı'
+    'chess960.started': 'Chess960 #{id} dizilimi başlatıldı',
+    'cup.open': '8’li Turnuva',
+    'cup.eyebrow': 'CHESSRACTER CUP · 8 KİŞİLİK ELEME',
+    'cup.round0': 'Çeyrek Final',
+    'cup.round1': 'Yarı Final',
+    'cup.round2': 'Büyük Final',
+    'cup.playNext': 'Sıradaki maça başla →',
+    'cup.simRest': 'Diğer maçları simüle et',
+    'cup.rematch': 'Berabere! Renk değişip rövanş',
+    'cup.newCup': 'Yeni turnuva başlat',
+    'cup.exit': 'Turnuvadan çık',
+    'cup.champion': '🏆 Chessracter Cup Şampiyonu: {name}! ({titles} kupa)',
+    'cup.eliminated': 'Turnuvadan elendin — {winner} tur atladı.',
+    'cup.vsLabel': 'Sıradaki rakip: {name} ({round})'
   },
   en: {
     'brand.tag': 'CHARACTER LAB',
@@ -932,7 +945,20 @@ const DICT = {
     'chess960.open': 'Chess960',
     'chess960.badge': 'CHESS960 #{id}',
     'chess960.new': 'New 960',
-    'chess960.started': 'Chess960 #{id} position started'
+    'chess960.started': 'Chess960 #{id} position started',
+    'cup.open': '8-Player Cup',
+    'cup.eyebrow': 'CHESSRACTER CUP · 8-PLAYER KNOCKOUT',
+    'cup.round0': 'Quarterfinals',
+    'cup.round1': 'Semifinals',
+    'cup.round2': 'Grand Final',
+    'cup.playNext': 'Play next match →',
+    'cup.simRest': 'Simulate other matches',
+    'cup.rematch': 'Draw! Swap sides & rematch',
+    'cup.newCup': 'Start new cup',
+    'cup.exit': 'Exit cup',
+    'cup.champion': '🏆 Chessracter Cup Champion: {name}! ({titles} titles)',
+    'cup.eliminated': 'Eliminated from the Cup — {winner} advances.',
+    'cup.vsLabel': 'Next opponent: {name} ({round})'
   }
 };
 
